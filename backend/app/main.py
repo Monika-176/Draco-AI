@@ -1,4 +1,10 @@
+
 import os
+from dotenv import load_dotenv
+
+# Load environment variables before importing application modules
+load_dotenv()
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.routes.idea import router as idea_router
