@@ -1,6 +1,7 @@
 ﻿from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field, field_validator
+from app.schemas.swot_schema import SwotRiskAnalysis
 
 
 class IdeaExtractRequest(BaseModel):
@@ -105,3 +106,4 @@ class CombinedIdeaExtractResponse(BaseModel):
     competitor_error: Optional[str] = None
     mvp_recommendations: Optional[Dict[str, Any]] = None
     mvp_error: Optional[str] = None
+    swot_risk_analysis: Optional[SwotRiskAnalysis] = None

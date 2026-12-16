@@ -3,6 +3,8 @@
 from app.agents.competitor_agent import analyze_competitors
 from app.agents.market_research_agent import run_market_research
 from app.agents.mvp_feature_agent import recommend_mvp_features
+from app.agents.swot_risk_agent import analyze_swot_risks
+from app.schemas.swot_schema import AgentError, SwotRiskAnalysis
 
 from app.schemas.idea_schema import (
     CombinedIdeaExtractResponse,
@@ -171,7 +173,18 @@ def extract_startup_idea(payload: IdeaExtractRequest):
     # STEP 5: Return combined response
     # =============================================
 
+    try:
+        swot_risk_analysis = analyze_swot_risks(
+            extracted_idea, research_output, competitor_analysis
+        )
+    except Exception:
+        swot_risk_analysis = SwotRiskAnalysis(
+            status="error",
+            errors=[AgentError(stage="swot_analysis", message="SWOT analysis could not be completed.")],
+        )
+
     return CombinedIdeaExtractResponse(
+        swot_risk_analysis=swot_risk_analysis,
 
         idea=extracted_idea,
 
