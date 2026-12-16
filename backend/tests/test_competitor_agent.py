@@ -71,6 +71,15 @@ class CompetitorTests(unittest.TestCase):
         self.assertEqual(result["location"], "Singapore")
         self.assertTrue(any("geography differs" in x for x in result["limitations"]))
 
+    def test_flat_market_output_from_route_guides_competitor_analysis(self):
+        market = {"industry": "Food delivery", "customer_segments": [{"name": "Campus residents"}],
+                  "trends": [{"trend": "Scheduled pickup"}]}
+        result = agent.analyze_competitors(self.idea, market)
+        context = json.loads(self.client.models.generate_content.call_args.kwargs["contents"])["market_context"]
+        self.assertIn("Campus residents", result["search_queries"][1])
+        self.assertEqual(context["trends"][0]["trend"], "Scheduled pickup")
+        self.assertEqual(context["industry"], "Food delivery")
+
     def test_legacy_staging_segment_list_and_upstream_errors(self):
         context = {"customer_segmentation": [{"segment": "College residents"}], "errors": [{"message": "unavailable"}]}
         result = agent.analyze_competitors(self.idea, context)
@@ -174,6 +183,7 @@ class CompetitorTests(unittest.TestCase):
         self.assertEqual(result["competitors"][0]["key_features"], [])
         self.assertIsNone(result["competitors"][0]["website"])
         self.assertNotIn("fabricated.example", json.dumps(result))
+        self.assertIn("2 proposed findings were omitted", result["errors"][0]["message"])
 
     def test_duplicate_competitors_removed(self):
         original = self.fixture["llm_output"]["competitors"][0]

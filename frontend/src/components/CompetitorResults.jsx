@@ -40,6 +40,8 @@ export default function CompetitorResults({
     ? competitorData.differentiation_suggestions
     : [];
   const location = competitorData?.location || 'Global';
+  const messages = [...new Set((competitorData?.errors || []).map(error => error.message).filter(Boolean))];
+  const limitations = competitorData?.limitations || [];
 
   return (
     <div className="space-y-5 rounded-2xl border border-slate-200/90 bg-white p-6 shadow-sm">
@@ -62,9 +64,16 @@ export default function CompetitorResults({
         </span>
       </div>
 
-      {competitorError && (
+      {(competitorError || messages.length > 0) && (
         <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-3.5 text-xs text-amber-800">
-          {competitorError}
+          {messages.length ? (
+            <>
+              <p className="font-semibold">{competitors.length
+                ? `Showing ${competitors.length} source-backed competitor${competitors.length === 1 ? '' : 's'}`
+                : 'Competitor analysis unavailable'}</p>
+              {messages.map(message => <p key={message} className="mt-1">{message}</p>)}
+            </>
+          ) : competitorError}
         </div>
       )}
 
@@ -95,7 +104,7 @@ export default function CompetitorResults({
                 <div className="mt-2.5 space-y-1 text-xs">
                   {comp.strengths.map((s, i) => (
                     <p key={i} className="flex items-start gap-1.5 text-emerald-700">
-                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <CheckCircle2 aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                       <span>{s}</span>
                     </p>
                   ))}
@@ -105,7 +114,7 @@ export default function CompetitorResults({
                 <div className="mt-1.5 space-y-1 text-xs">
                   {comp.weaknesses.map((w, i) => (
                     <p key={i} className="flex items-start gap-1.5 text-rose-700">
-                      <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <XCircle aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                       <span>{w}</span>
                     </p>
                   ))}
@@ -121,7 +130,7 @@ export default function CompetitorResults({
         {gaps.length > 0 && (
           <div className="rounded-xl border border-amber-200/80 bg-amber-50/40 p-4">
             <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-800">
-              <Compass className="h-4 w-4 text-amber-600" />
+              <Compass aria-hidden="true" className="h-4 w-4 text-amber-600" />
               <span>Identified Market Gaps</span>
             </div>
             <ul className="mt-2 list-disc space-y-1.5 pl-4 text-xs text-slate-700">
@@ -135,7 +144,7 @@ export default function CompetitorResults({
         {differentiators.length > 0 && (
           <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/40 p-4">
             <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-indigo-800">
-              <Sparkles className="h-4 w-4 text-indigo-600" />
+              <Sparkles aria-hidden="true" className="h-4 w-4 text-indigo-600" />
               <span>Differentiation Angles</span>
             </div>
             <ul className="mt-2 list-disc space-y-1.5 pl-4 text-xs text-slate-700">
@@ -146,6 +155,14 @@ export default function CompetitorResults({
           </div>
         )}
       </div>
+      {limitations.length > 0 && (
+        <details className="text-xs leading-relaxed text-slate-600">
+          <summary className="cursor-pointer font-semibold">Evidence limitations</summary>
+          <ul className="mt-2 list-disc space-y-1 pl-4">
+            {limitations.map((note, i) => <li key={i}>{note}</li>)}
+          </ul>
+        </details>
+      )}
     </div>
   );
 }
