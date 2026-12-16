@@ -7,6 +7,7 @@ import AnalysisResults from './components/AnalysisResults';
 import MarketOpportunityResults from './components/MarketOpportunityResults';
 import CompetitorResults from './components/CompetitorResults';
 import MVPRecommendationsResults from './components/MVPRecommendationsResults';
+import SwotRiskResults from './components/SwotRiskResults';
 import { extractStartupIdea } from './services/api';
 
 export default function App() {
@@ -43,6 +44,7 @@ export default function App() {
         competitor_error: data?.competitor_error || null,
         mvp_recommendations: data?.mvp_recommendations || null,
         mvp_error: data?.mvp_error || null,
+        swot_risk_analysis: data?.swot_risk_analysis || null,
       };
 
       setAnalysisResult(normalizedRecord);
@@ -124,6 +126,7 @@ export default function App() {
                   competitorError={analysisResult?.competitor_error}
                 />
 
+                <SwotRiskResults data={analysisResult?.swot_risk_analysis} />
                 <MVPRecommendationsResults
                   mvpData={analysisResult?.mvp_recommendations}
                   mvpError={analysisResult?.mvp_error}
