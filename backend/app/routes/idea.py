@@ -1,7 +1,7 @@
 ﻿from fastapi import APIRouter, HTTPException
 
 from app.agents.competitor_agent import analyze_competitors
-from app.agents.gtm_strategy_agent import run_gtm_research
+from app.agents.gtm_strategy_agent import GTMStrategyAgent
 from app.agents.market_research_agent import run_market_research
 from app.agents.mvp_feature_agent import recommend_mvp_features
 
@@ -177,7 +177,8 @@ def extract_startup_idea(payload: IdeaExtractRequest):
 
     try:
 
-        gtm_output = run_gtm_research(
+        gtm_agent = GTMStrategyAgent()
+        gtm_output = gtm_agent.run_gtm_research(
             idea=extracted_idea,
             geographic_scope=scope,
             market_opportunity=market_opportunity,
