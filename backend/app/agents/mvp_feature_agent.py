@@ -1,6 +1,7 @@
 """MVP feature recommendation agent grounded in idea, market, and competitor outputs."""
 
 import json
+import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -18,6 +19,25 @@ NOTE = (
     "MVP scope, priority tiers, and competitor differentiation suggestions are AI-generated "
     "recommendations grounded in upstream pipeline outputs and require user validation."
 )
+
+
+def _is_transient_error(exc: Exception) -> bool:
+    status = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+    if status in (429, 500, 502, 503, 504):
+        return True
+    msg = str(exc).lower()
+    return any(
+        token in msg
+        for token in (
+            "high demand",
+            "unavailable",
+            "overloaded",
+            "resource_exhausted",
+            "rate limit",
+            "temporarily",
+            "deadline exceeded",
+        )
+    )
 
 
 def _clean_text(value: Any, limit: int = 600) -> str:
@@ -184,18 +204,35 @@ Return valid JSON matching MVPRecommendationOutput:
         "competitor_analysis": competitor_summary,
     }
 
-    response = client.models.generate_content(
-        model=provider.model_name,
-        contents=json.dumps(user_payload, ensure_ascii=False),
-        config=types.GenerateContentConfig(
-            system_instruction=system_instruction,
-            response_mime_type="application/json",
-            response_schema=MVPRecommendationOutput,
-            temperature=0.25,
-        ),
-    )
+    max_retries = 3
+    backoff_seconds = [1.5, 3.0, 5.0]
+    last_exc: Optional[Exception] = None
+    response = None
 
-    if not response or not response.text:
+    for attempt in range(max_retries + 1):
+        try:
+            response = client.models.generate_content(
+                model=provider.model_name,
+                contents=json.dumps(user_payload, ensure_ascii=False),
+                config=types.GenerateContentConfig(
+                    system_instruction=system_instruction,
+                    response_mime_type="application/json",
+                    response_schema=MVPRecommendationOutput,
+                    temperature=0.25,
+                ),
+            )
+            break
+        except Exception as exc:
+            if _is_transient_error(exc) and attempt < max_retries:
+                last_exc = exc
+                time.sleep(backoff_seconds[attempt])
+                continue
+            raise exc
+
+    if response is None:
+        raise RuntimeError(f"MVP generation failed after retries: {last_exc}")
+
+    if not response.text:
         raise ValueError("Gemini returned an empty MVP recommendation response.")
 
     raw_json = json.loads(response.text)

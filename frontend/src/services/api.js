@@ -7,7 +7,7 @@ const apiClient = axios.create({
   headers: {
     'Content-Type': 'application/json',
   },
-  timeout: 60000,
+  timeout: 180000,
 });
 
 const formatApiError = (error) => {
@@ -18,6 +18,10 @@ const formatApiError = (error) => {
       return new Error(formatted);
     }
     return new Error(detail || `Server responded with status ${error.response.status}`);
+  } else if (error.code === 'ECONNABORTED') {
+    return new Error(
+      `Request timed out after ${Math.round((apiClient.defaults.timeout || 180000) / 1000)}s while running the multi-agent pipeline.`
+    );
   } else if (error.request) {
     return new Error('Unable to reach the backend server. Ensure FastAPI is running on ' + API_BASE_URL);
   }
@@ -34,6 +38,19 @@ export const extractStartupIdea = async (ideaPayload) => {
     if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT') {
       throw new Error('Analysis timed out while waiting for the research agents. Please try again.');
     }
+    throw formatApiError(error);
+  }
+};
+
+export const askStartupAdvisor = async ({ message, context, history = [] }) => {
+  try {
+    const response = await apiClient.post('/api/ideas/advise', {
+      message,
+      context,
+      history,
+    });
+    return response.data;
+  } catch (error) {
     throw formatApiError(error);
   }
 };

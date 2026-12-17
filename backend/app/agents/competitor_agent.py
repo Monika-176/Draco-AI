@@ -1,7 +1,9 @@
 """Synchronous competitor discovery using Tavily evidence and Gemini analysis."""
 import json
 import re
+import time
 from datetime import datetime, timezone
+from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 from dotenv import load_dotenv
@@ -10,7 +12,8 @@ from pydantic import ValidationError
 
 # Existing services create configured singletons when imported. Load .env first
 # so the full application, not just this agent's fresh client, receives its keys.
-load_dotenv()
+_BACKEND_ENV = Path(__file__).resolve().parents[2] / ".env"
+load_dotenv(dotenv_path=_BACKEND_ENV if _BACKEND_ENV.exists() else None, override=False)
 
 from app.agents.market_research_agent import create_tavily_client, search_web
 from app.schemas.competitor_schema import CompetitorAnalysisOutput, EvidenceClaim
@@ -22,6 +25,28 @@ NOTE = (
     "competitor categories are AI interpretations; gaps and suggestions are hypotheses "
     "to validate. Missing evidence does not prove a competitor lacks a feature."
 )
+
+
+def _is_transient_error(exc: Exception) -> bool:
+    status = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+    if status in (429, 500, 502, 503, 504):
+        return True
+    msg = str(exc).lower()
+    return any(
+        token in msg
+        for token in (
+            "503",
+            "unavailable",
+            "high demand",
+            "overloaded",
+            "resource_exhausted",
+            "rate limit",
+            "temporarily",
+            "deadline exceeded",
+            "timed out",
+            "timeout",
+        )
+    )
 
 
 def _text(value, limit=500):
@@ -123,14 +148,35 @@ Return all fields of the requested JSON schema, including empty arrays where nee
         "extracted_idea": idea.model_dump(mode="json"), "market_context": context,
         "geographic_scope": scope, "search_evidence": sources,
     }
-    response = client.models.generate_content(
-        model=provider.model_name, contents=json.dumps(payload, ensure_ascii=False),
-        config=types.GenerateContentConfig(
-            system_instruction=instructions, response_mime_type="application/json",
-            response_schema=CompetitorAnalysisOutput, temperature=0.1,
-            http_options=types.HttpOptions(timeout=60000),
-        ),
+    config = types.GenerateContentConfig(
+        system_instruction=instructions, response_mime_type="application/json",
+        response_schema=CompetitorAnalysisOutput, temperature=0.1,
+        http_options=types.HttpOptions(timeout=60000),
     )
+
+    max_retries = 3
+    backoff_seconds = [2.0, 4.0, 8.0]
+    last_exc = None
+    response = None
+
+    for attempt in range(max_retries + 1):
+        try:
+            response = client.models.generate_content(
+                model=provider.model_name,
+                contents=json.dumps(payload, ensure_ascii=False),
+                config=config,
+            )
+            break
+        except Exception as exc:
+            if _is_transient_error(exc) and attempt < max_retries:
+                last_exc = exc
+                time.sleep(backoff_seconds[attempt])
+                continue
+            raise exc
+
+    if response is None:
+        raise RuntimeError(f"Competitor analysis failed after retries: {last_exc}")
+
     return CompetitorAnalysisOutput.model_validate_json(response.text or "")
 
 

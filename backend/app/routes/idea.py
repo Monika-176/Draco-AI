@@ -1,13 +1,16 @@
-from fastapi import APIRouter, HTTPException
+﻿from fastapi import APIRouter, HTTPException
 
+from app.agents.advisor_agent import run_conversational_advisor
 from app.agents.competitor_agent import analyze_competitors
-from app.agents.gtm_strategy_agent import run_gtm_research
+from app.agents.gtm_strategy_agent import gtm_strategy_agent
 from app.agents.market_research_agent import run_market_research
 from app.agents.mvp_feature_agent import recommend_mvp_features
 from app.agents.swot_risk_agent import analyze_swot_risks
 from app.schemas.swot_schema import AgentError, SwotRiskAnalysis
 
 from app.schemas.idea_schema import (
+    AdvisorChatRequest,
+    AdvisorChatResponse,
     CombinedIdeaExtractResponse,
     IdeaExtractRequest,
 )
@@ -179,7 +182,7 @@ def extract_startup_idea(payload: IdeaExtractRequest):
 
     try:
 
-        gtm_output = run_gtm_research(
+        gtm_output = gtm_strategy_agent.run_gtm_research(
             idea=extracted_idea,
             geographic_scope=scope,
             market_opportunity=market_opportunity,
@@ -244,3 +247,17 @@ def extract_startup_idea(payload: IdeaExtractRequest):
 
         gtm_error=gtm_error,
     )
+
+
+@router.post(
+    "/advise",
+    response_model=AdvisorChatResponse,
+    summary="Ask follow-up strategic questions grounded in the startup analysis",
+)
+def advise_on_startup_idea(payload: AdvisorChatRequest):
+    result = run_conversational_advisor(
+        message=payload.message,
+        context=payload.context,
+        history=[turn.model_dump() for turn in payload.history],
+    )
+    return AdvisorChatResponse(**result)
