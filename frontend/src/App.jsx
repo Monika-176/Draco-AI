@@ -7,6 +7,7 @@ import AnalysisResults from './components/AnalysisResults';
 import MarketOpportunityResults from './components/MarketOpportunityResults';
 import CompetitorResults from './components/CompetitorResults';
 import MVPRecommendationsResults from './components/MVPRecommendationsResults';
+import SwotRiskResults from './components/SwotRiskResults';
 import GTMStrategyResults from './components/GTMStrategyResults';
 import { extractStartupIdea } from './services/api';
 
@@ -44,6 +45,7 @@ export default function App() {
         competitor_error: data?.competitor_error || null,
         mvp_recommendations: data?.mvp_recommendations || null,
         mvp_error: data?.mvp_error || null,
+        swot_risk_analysis: data?.swot_risk_analysis || null,
         gtm_strategy: data?.gtm_strategy || null,
         gtm_error: data?.gtm_error || null,
       };
@@ -52,7 +54,7 @@ export default function App() {
       setResearchError(data?.research_error || null);
       setIsLoading(false);
       setSuccessMessage(
-        `Successfully analyzed "${ideaData.startup_name}" across extraction, market opportunity, competitors, MVP features, GTM strategy, and research.`
+        `Successfully analyzed "${ideaData.startup_name}" across extraction, market opportunity, competitors, MVP features, GTM strategy, SWOT & risk analysis, and research.`
       );
       setActiveTab('my-ideas');
 
@@ -98,8 +100,8 @@ export default function App() {
               </h2>
               <p className="mt-3 text-base text-slate-600">
                 Enter your idea on the left and review structured extraction, market opportunity,
-                competitor insights, MVP recommendations, GTM strategy, and live research on the
-                right.
+                competitor insights, MVP recommendations, GTM strategy, SWOT & risk analysis, and
+                live research on the right.
               </p>
             </div>
 
@@ -128,6 +130,7 @@ export default function App() {
                   competitorError={analysisResult?.competitor_error}
                 />
 
+                <SwotRiskResults data={analysisResult?.swot_risk_analysis} />
                 <MVPRecommendationsResults
                   mvpData={analysisResult?.mvp_recommendations}
                   mvpError={analysisResult?.mvp_error}
@@ -180,7 +183,7 @@ export default function App() {
           Team Draco - AI-Powered Startup Validation System
         </p>
         <p className="mt-1">
-          Milestone 3 - Multi-Agent Extraction, Opportunity, Competitors, MVP, GTM & Research
+          Milestone 3 - Multi-Agent Extraction, Opportunity, Competitors, MVP, GTM, SWOT & Research
         </p>
       </footer>
     </div>

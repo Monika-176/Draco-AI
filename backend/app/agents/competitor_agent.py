@@ -50,7 +50,7 @@ def _context(idea, context):
     limitations = []
     context = context or {}
     market = context.get("market_opportunity")
-    market = market if isinstance(market, dict) else {}
+    market = market if isinstance(market, dict) else context
     idea_scope = _text(getattr(idea, "geographic_scope", ""))
     context_scope = _text(market.get("geographic_scope")) or _text(context.get("geographic_scope"))
     scope = idea_scope
@@ -58,7 +58,7 @@ def _context(idea, context):
         scope = context_scope or idea_scope or "Global"
     elif context_scope and context_scope.casefold() != scope.casefold():
         limitations.append("Market context geography differs; retained the extracted idea's explicit geography.")
-    segmentation = context.get("customer_segmentation", {})
+    segmentation = context.get("customer_segmentation", market.get("customer_segments", []))
     segments = segmentation.get("segments", []) if isinstance(segmentation, dict) else segmentation
     selected_segments = []
     for segment in segments[:5] if isinstance(segments, list) else []:
@@ -106,7 +106,8 @@ Identify at most five relevant real companies; omit irrelevant or unsupported on
 Do not identify the submitted startup itself as a competitor. Do not use remembered
 companies, prices, market shares or claims absent from the supplied evidence.
 Each summary, feature, strength and weakness needs an exact source_url and a short
-verbatim quote from that result's content. The summary source must name the company.
+contiguous verbatim quote of at least 12 characters from that result's content.
+Copy the URL exactly. Do not join excerpts or add ellipses. The summary source must name the company.
 Select only competitors whose evidence relates to the startup's problem or solution.
 Direct/indirect category and relevance are interpretations, not verified facts.
 Strengths are interpretations grounded in quoted capabilities. Weaknesses require
@@ -277,7 +278,8 @@ def analyze_competitors(
     output["competitive_insights"] = {"market_gaps": gaps, "differentiation_suggestions": suggestions}
     output["limitations"].extend(analysis.limitations)
     if removed:
-        error("evidence_validation", "Discarded claims or competitors with missing or invalid source support.")
+        label = "proposed finding was" if removed == 1 else "proposed findings were"
+        error("evidence_validation", f"{removed} {label} omitted during evidence validation.")
     output["status"] = ("partial" if output["errors"] else "success") if competitors else ("error" if output["errors"] else "no_results")
     if not competitors:
         output["limitations"].append("No supported competitors were identified in the retrieved evidence.")
