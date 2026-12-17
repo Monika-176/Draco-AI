@@ -1,7 +1,8 @@
-﻿#llm_service.py
+﻿# llm_service.py
 # Calls Gemini to extract/structure the startup idea
 import json
 import os
+from pathlib import Path
 from typing import List
 from dotenv import load_dotenv
 from google import genai
@@ -10,6 +11,10 @@ from google.genai.errors import APIError
 from pydantic import BaseModel, Field, ValidationError
 
 from app.schemas.idea_schema import IdeaExtractRequest, IdeaExtractResponse
+
+# Load backend/.env if present, falling back to standard process env
+_BACKEND_ENV = Path(__file__).resolve().parents[2] / ".env"
+load_dotenv(dotenv_path=_BACKEND_ENV if _BACKEND_ENV.exists() else None, override=False)
 
 
 class _GeminiIdeaSchema(BaseModel):
@@ -36,11 +41,16 @@ class LLMServiceError(Exception):
 
 class GeminiIdeaExtractor:
     def __init__(self) -> None:
+        self._refresh_config()
+
+    def _refresh_config(self) -> None:
+        load_dotenv(dotenv_path=_BACKEND_ENV if _BACKEND_ENV.exists() else None, override=False)
         self.api_key = os.getenv("GEMINI_API_KEY", "").strip()
         # Configurable via GEMINI_MODEL in environment; defaults to gemini-2.5-flash
-        self.model_name = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+        self.model_name = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
 
     def _get_client(self) -> genai.Client:
+        self._refresh_config()
         if not self.api_key or self.api_key == "your_gemini_api_key_here":
             raise LLMServiceError(
                 message="GEMINI_API_KEY is missing or not configured on the server.",

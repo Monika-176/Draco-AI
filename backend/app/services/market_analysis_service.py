@@ -1,4 +1,3 @@
-
 # market_analysis_service.py
 # Uses Gemini to analyse Tavily research and generate
 # structured market opportunity and customer segmentation.
@@ -9,10 +8,13 @@ import re
 import time
 from decimal import Decimal, InvalidOperation
 
+from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 from google.genai.errors import APIError
 from pydantic import ValidationError
+
+load_dotenv()
 
 from app.schemas.idea_schema import IdeaExtractResponse
 from app.schemas.market_opportunity_schema import (
