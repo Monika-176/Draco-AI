@@ -1,8 +1,9 @@
-
 import json
 import os
 import time
+from pathlib import Path
 
+from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 from google.genai.errors import APIError
@@ -10,17 +11,47 @@ from pydantic import ValidationError
 
 from app.schemas.gtm_strategy_schema import GTMStrategyResponse
 
+_BACKEND_ENV = Path(__file__).resolve().parents[2] / ".env"
+load_dotenv(dotenv_path=_BACKEND_ENV if _BACKEND_ENV.exists() else None, override=False)
+
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
+
+
+def _is_transient_error(exc: Exception) -> bool:
+    status = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+    if status in (429, 500, 502, 503, 504):
+        return True
+    msg = str(exc).lower()
+    return any(
+        token in msg
+        for token in (
+            "503",
+            "unavailable",
+            "high demand",
+            "overloaded",
+            "resource_exhausted",
+            "rate limit",
+            "temporarily",
+            "deadline exceeded",
+        )
+    )
+
 
 class GeminiGTMAnalyzer:
 
     def __init__(self):
-        self.api_key = os.getenv("GEMINI_API_KEY", "").strip()
-        self.model_name = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+        self._refresh_config()
 
-        if not self.api_key:
-            raise ValueError("GEMINI_API_KEY is missing.")
+    def _refresh_config(self):
+        load_dotenv(dotenv_path=_BACKEND_ENV if _BACKEND_ENV.exists() else None, override=False)
+        self.api_key = os.getenv("GEMINI_API_KEY", "").strip()
+        self.model_name = os.getenv("GEMINI_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
+        self.fallback_model_name = os.getenv("GEMINI_FALLBACK_MODEL", "").strip()
 
     def _get_client(self):
+        self._refresh_config()
+        if not self.api_key:
+            raise ValueError("GEMINI_API_KEY is missing.")
         return genai.Client(api_key=self.api_key)
 
     def _prepare_research_context(self, gtm_research):
@@ -151,41 +182,54 @@ IMPORTANT RULES:
 - Return only valid structured JSON matching the response schema.
 """
 
+    def _call_model(self, client, model_name, prompt):
+        response = client.models.generate_content(
+            model=model_name,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=GTMStrategyResponse,
+                temperature=0.2
+            )
+        )
+        return response.text
+
     def _generate_with_retry(self, client, prompt):
         """
         Generate a response with retries for temporary API errors.
         """
+        max_retries = 4
+        backoff_seconds = [2.0, 4.0, 8.0, 12.0]
+        last_error = None
 
-        for attempt in range(3):
+        for attempt in range(max_retries + 1):
             try:
-                response = client.models.generate_content(
-                    model=self.model_name,
-                    contents=prompt,
-                    config=types.GenerateContentConfig(
-                        response_mime_type="application/json",
-                        response_schema=GTMStrategyResponse,
-                        temperature=0.2
-                    )
-                )
-
-                return response.text
-
+                return self._call_model(client, self.model_name, prompt)
             except APIError as error:
-                if attempt == 2:
-                    raise
+                if _is_transient_error(error) and attempt < max_retries:
+                    last_error = error
+                    time.sleep(backoff_seconds[attempt])
+                    continue
+                last_error = error
+                break
+            except Exception as error:
+                if _is_transient_error(error) and attempt < max_retries:
+                    last_error = error
+                    time.sleep(backoff_seconds[attempt])
+                    continue
+                last_error = error
+                break
 
-                error_message = str(error).lower()
+        if (
+            last_error is not None
+            and _is_transient_error(last_error)
+            and self.fallback_model_name
+            and self.fallback_model_name != self.model_name
+        ):
+            return self._call_model(client, self.fallback_model_name, prompt)
 
-                temporary_error = (
-                    "503" in error_message
-                    or "unavailable" in error_message
-                    or "high demand" in error_message
-                )
-
-                if not temporary_error:
-                    raise
-
-                time.sleep(2 * (attempt + 1))
+        if isinstance(last_error, BaseException):
+            raise last_error
 
         raise RuntimeError("Gemini generation failed after retries.")
 

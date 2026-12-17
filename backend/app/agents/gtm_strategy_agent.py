@@ -1,38 +1,88 @@
-
 import json
 import os
+import time
+from pathlib import Path
 from dotenv import load_dotenv
 from tavily import TavilyClient
 from google import genai
 from google.genai import types
 
-load_dotenv()
+_BACKEND_ENV = Path(__file__).resolve().parents[2] / ".env"
+load_dotenv(dotenv_path=_BACKEND_ENV if _BACKEND_ENV.exists() else None, override=False)
 
 from app.services.gtm_strategy_service import gemini_gtm_analyzer
+
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
+
+
+def _is_transient_error(exc: Exception) -> bool:
+    status = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+    if status in (429, 500, 502, 503, 504):
+        return True
+    msg = str(exc).lower()
+    return any(
+        token in msg
+        for token in (
+            "high demand",
+            "unavailable",
+            "overloaded",
+            "resource_exhausted",
+            "rate limit",
+            "temporarily",
+            "deadline exceeded",
+        )
+    )
 
 
 class GTMStrategyAgent:
 
     def __init__(self):
+        self._refresh_config()
+
+    def _refresh_config(self):
+        load_dotenv(dotenv_path=_BACKEND_ENV if _BACKEND_ENV.exists() else None, override=False)
         self.api_key = os.getenv("GEMINI_API_KEY", "").strip()
-        self.model_name = os.getenv(
-            "GEMINI_MODEL",
-            "gemini-2.5-flash"
-        )
+        self.model_name = os.getenv("GEMINI_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
 
     def _get_gemini_client(self):
+        self._refresh_config()
         if not self.api_key:
             raise ValueError("GEMINI_API_KEY is missing.")
 
         return genai.Client(api_key=self.api_key)
 
     def _get_tavily_client(self):
+        load_dotenv(dotenv_path=_BACKEND_ENV if _BACKEND_ENV.exists() else None, override=False)
         api_key = os.getenv("TAVILY_API_KEY", "").strip()
 
         if not api_key:
             raise ValueError("TAVILY_API_KEY is missing.")
 
         return TavilyClient(api_key=api_key)
+
+    def _generate_with_retry(self, client, prompt):
+        max_retries = 3
+        backoff_seconds = [1.5, 3.0, 5.0]
+        last_exc = None
+
+        for attempt in range(max_retries + 1):
+            try:
+                return client.models.generate_content(
+                    model=self.model_name,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        temperature=0.2,
+                    ),
+                )
+            except Exception as exc:
+                if _is_transient_error(exc) and attempt < max_retries:
+                    last_exc = exc
+                    time.sleep(backoff_seconds[attempt])
+                    continue
+                raise exc
+
+        raise RuntimeError(f"GTM query generation failed after retries: {last_exc}")
 
     def _generate_queries(self, idea, geographic_scope):
         """
@@ -84,16 +134,7 @@ Expected JSON structure:
 """
 
         client = self._get_gemini_client()
-
-        response = client.models.generate_content(
-            model=self.model_name,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                temperature=0.2
-            )
-        )
-
+        response = self._generate_with_retry(client, prompt)
         queries = json.loads(response.text)
 
         expected_categories = [

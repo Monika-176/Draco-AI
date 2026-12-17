@@ -1,12 +1,16 @@
-
 # market_research_agent.py
 # Coordinates Tavily market research and Gemini-powered
 # market opportunity and customer segmentation analysis.
 
 import os
 from datetime import datetime, timezone
+from pathlib import Path
 
+from dotenv import load_dotenv
 from tavily import TavilyClient
+
+_BACKEND_ENV = Path(__file__).resolve().parents[2] / ".env"
+load_dotenv(dotenv_path=_BACKEND_ENV if _BACKEND_ENV.exists() else None, override=False)
 
 from app.schemas.idea_schema import IdeaExtractResponse
 from app.services.query_generator import (
@@ -18,8 +22,12 @@ from app.services.market_analysis_service import (
 )
 
 
-def create_tavily_client():
+def _refresh_env():
+    load_dotenv(dotenv_path=_BACKEND_ENV if _BACKEND_ENV.exists() else None, override=False)
 
+
+def create_tavily_client():
+    _refresh_env()
     api_key = os.getenv("TAVILY_API_KEY", "").strip()
 
     if not api_key:
@@ -29,7 +37,7 @@ def create_tavily_client():
 
 
 def search_web(query, client):
-
+    _refresh_env()
     response = client.search(
         query=query,
         search_depth=os.getenv("SEARCH_DEPTH", "advanced"),

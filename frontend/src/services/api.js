@@ -42,4 +42,17 @@ export const extractStartupIdea = async (ideaPayload) => {
   }
 };
 
+export const askStartupAdvisor = async ({ message, context, history = [] }) => {
+  try {
+    const response = await apiClient.post('/api/ideas/advise', {
+      message,
+      context,
+      history,
+    });
+    return response.data;
+  } catch (error) {
+    throw formatApiError(error);
+  }
+};
+
 export default apiClient;

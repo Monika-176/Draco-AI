@@ -9,6 +9,7 @@ import CompetitorResults from './components/CompetitorResults';
 import MVPRecommendationsResults from './components/MVPRecommendationsResults';
 import SwotRiskResults from './components/SwotRiskResults';
 import GTMStrategyResults from './components/GTMStrategyResults';
+import AdvisorChat from './components/AdvisorChat';
 import { extractStartupIdea } from './services/api';
 
 export default function App() {
@@ -100,8 +101,8 @@ export default function App() {
               </h2>
               <p className="mt-3 text-base text-slate-600">
                 Enter your idea on the left and review structured extraction, market opportunity,
-                competitor insights, MVP recommendations, GTM strategy, SWOT & risk analysis, and
-                live research on the right.
+                competitor insights, MVP recommendations, GTM strategy, SWOT & risk analysis,
+                conversational advisory, and live research on the right.
               </p>
             </div>
 
@@ -142,6 +143,8 @@ export default function App() {
                   gtmError={analysisResult?.gtm_error}
                   isLoading={isLoading}
                 />
+
+                <AdvisorChat analysisResult={analysisResult} />
               </div>
             </div>
 
@@ -183,7 +186,7 @@ export default function App() {
           Team Draco - AI-Powered Startup Validation System
         </p>
         <p className="mt-1">
-          Milestone 3 - Multi-Agent Extraction, Opportunity, Competitors, MVP, GTM, SWOT & Research
+          Milestone 3 - Multi-Agent Extraction, Opportunity, Competitors, MVP, GTM, SWOT, Advisor & Research
         </p>
       </footer>
     </div>
