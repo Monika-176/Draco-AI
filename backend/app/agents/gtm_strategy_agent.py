@@ -1,0 +1,342 @@
+
+import json
+import os
+from dotenv import load_dotenv
+from tavily import TavilyClient
+from google import genai
+from google.genai import types
+
+load_dotenv()
+
+from app.services.gtm_strategy_service import gemini_gtm_analyzer
+
+
+class GTMStrategyAgent:
+
+    def __init__(self):
+        self.api_key = os.getenv("GEMINI_API_KEY", "").strip()
+        self.model_name = os.getenv(
+            "GEMINI_MODEL",
+            "gemini-2.5-flash"
+        )
+
+    def _get_gemini_client(self):
+        if not self.api_key:
+            raise ValueError("GEMINI_API_KEY is missing.")
+
+        return genai.Client(api_key=self.api_key)
+
+    def _get_tavily_client(self):
+        api_key = os.getenv("TAVILY_API_KEY", "").strip()
+
+        if not api_key:
+            raise ValueError("TAVILY_API_KEY is missing.")
+
+        return TavilyClient(api_key=api_key)
+
+    def _generate_queries(self, idea, geographic_scope):
+        """
+        Use Gemini to generate GTM-specific research queries.
+        """
+
+        idea_data = (
+            idea.model_dump()
+            if hasattr(idea, "model_dump")
+            else idea
+        )
+
+        prompt = f"""
+You are a market research query generator.
+
+Generate five specific web search queries for researching the
+Go-To-Market strategy of this startup.
+
+STARTUP IDEA:
+{json.dumps(idea_data, indent=2, default=str)}
+
+GEOGRAPHIC SCOPE:
+{geographic_scope}
+
+Generate exactly these five categories:
+
+1. pricing_models
+2. marketing_channels
+3. customer_acquisition
+4. launch_strategies
+5. strategic_partnerships
+
+Requirements:
+- Make every query relevant to the startup's industry.
+- Consider its target customers and geographic scope.
+- Focus on practical GTM strategies and relevant industry examples.
+- Avoid generic queries.
+- Return only valid JSON.
+- Each category must have one search query string.
+
+Expected JSON structure:
+{{
+    "pricing_models": "...",
+    "marketing_channels": "...",
+    "customer_acquisition": "...",
+    "launch_strategies": "...",
+    "strategic_partnerships": "..."
+}}
+"""
+
+        client = self._get_gemini_client()
+
+        response = client.models.generate_content(
+            model=self.model_name,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                temperature=0.2
+            )
+        )
+
+        queries = json.loads(response.text)
+
+        expected_categories = [
+            "pricing_models",
+            "marketing_channels",
+            "customer_acquisition",
+            "launch_strategies",
+            "strategic_partnerships"
+        ]
+
+        if not all(
+            isinstance(queries.get(category), str)
+            and queries[category].strip()
+            for category in expected_categories
+        ):
+            raise ValueError(
+                "Gemini returned incomplete GTM search queries."
+            )
+
+        return {
+            category: queries[category].strip()
+            for category in expected_categories
+        }
+
+    def _generate_fallback_queries(self, idea, geographic_scope):
+        """
+        Generate focused fallback queries if Gemini query generation fails.
+        """
+
+        idea_data = (
+            idea.model_dump()
+            if hasattr(idea, "model_dump")
+            else idea
+        )
+
+        industry = idea_data.get(
+            "industry",
+            "general industry"
+        )
+
+        solution = idea_data.get(
+            "solution",
+            "the proposed product"
+        )
+
+        target_audience = idea_data.get(
+            "target_audience",
+            "potential customers"
+        )
+
+        return {
+            "pricing_models": (
+                f"Pricing models for {industry} startups "
+                f"offering {solution} in {geographic_scope}"
+            ),
+
+            "marketing_channels": (
+                f"Best marketing channels to reach {target_audience} "
+                f"for an {industry} startup in {geographic_scope}"
+            ),
+
+            "customer_acquisition": (
+                f"Customer acquisition strategies for {industry} "
+                f"startups targeting {target_audience} "
+                f"in {geographic_scope}"
+            ),
+
+            "launch_strategies": (
+                f"Go-to-market and product launch strategies "
+                f"for {industry} startups in {geographic_scope}"
+            ),
+
+            "strategic_partnerships": (
+                f"Strategic partnership opportunities for "
+                f"{industry} startups in {geographic_scope}"
+            )
+        }
+
+    def _search_web(self, query, client):
+        """
+        Search the web using Tavily.
+        """
+
+        response = client.search(
+            query=query,
+            search_depth=os.getenv("SEARCH_DEPTH", "advanced"),
+            max_results=int(
+                os.getenv("MAX_RESULTS_PER_QUERY", "5")
+            ),
+            include_answer=False
+        )
+
+        results = []
+
+        for item in response.get("results", []):
+            results.append({
+                "title": item.get("title", ""),
+                "url": item.get("url", ""),
+                "content": item.get("content", ""),
+                "score": item.get("score")
+            })
+
+        return results
+
+    def run_gtm_research(
+        self,
+        idea,
+        geographic_scope=None,
+        market_opportunity=None,
+        competitor_analysis=None
+    ):
+        """
+        Coordinate GTM research and Gemini strategy analysis.
+        """
+
+        scope = (
+            geographic_scope
+            or getattr(idea, "geographic_scope", None)
+            or "Global"
+        )
+
+        errors = []
+        query_generation_method = "Gemini"
+
+        # Step 1: Generate GTM research queries
+
+        try:
+            queries = self._generate_queries(
+                idea,
+                scope
+            )
+
+        except Exception as error:
+            query_generation_method = "Fallback"
+
+            errors.append({
+                "category": "query_generation",
+                "message": str(error)
+            })
+
+            queries = self._generate_fallback_queries(
+                idea,
+                scope
+            )
+
+        # Step 2: Initialize Tavily
+
+        research = {}
+
+        try:
+            client = self._get_tavily_client()
+
+        except Exception as error:
+            return {
+                "geographic_scope": scope,
+                "query_generation_method": query_generation_method,
+                "search_queries": queries,
+                "research": {},
+                "sources": [],
+                "gtm_strategy": None,
+                "errors": errors + [{
+                    "category": "tavily_client",
+                    "message": str(error)
+                }]
+            }
+
+        # Step 3: Search all five GTM categories
+
+        for category, query in queries.items():
+
+            try:
+                research[category] = self._search_web(
+                    query,
+                    client
+                )
+
+            except Exception as error:
+                research[category] = []
+
+                errors.append({
+                    "category": category,
+                    "message": str(error)
+                })
+
+        # Step 4: Collect unique sources
+
+        sources_by_url = {}
+
+        for category_results in research.values():
+
+            for result in category_results:
+
+                url = result.get("url")
+
+                if url and url not in sources_by_url:
+                    sources_by_url[url] = {
+                        "title": result.get("title", ""),
+                        "url": url
+                    }
+
+        # Step 5: Prepare research context
+
+        gtm_research = {
+            "geographic_scope": scope,
+            "query_generation_method": query_generation_method,
+            "search_queries": queries,
+            "research": research,
+            "sources": list(sources_by_url.values()),
+            "errors": errors
+        }
+
+        # Step 6: Generate GTM strategy using Gemini
+
+        gtm_strategy = None
+        gtm_analysis_error = None
+
+        try:
+            gtm_strategy = gemini_gtm_analyzer.analyze_gtm_strategy(
+                idea=idea,
+                gtm_research=gtm_research,
+                geographic_scope=scope,
+                market_opportunity=market_opportunity,
+                competitor_analysis=competitor_analysis
+            )
+
+            gtm_strategy = gtm_strategy.model_dump()
+
+        except Exception as error:
+            gtm_analysis_error = str(error)
+
+            errors.append({
+                "category": "gtm_analysis",
+                "message": gtm_analysis_error
+            })
+
+        # Step 7: Return complete result
+
+        gtm_research["gtm_strategy"] = gtm_strategy
+        gtm_research["gtm_analysis_error"] = gtm_analysis_error
+
+        return gtm_research
+
+
+# Create GTM agent instance
+
+gtm_strategy_agent = GTMStrategyAgent()

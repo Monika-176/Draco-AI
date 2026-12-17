@@ -1,6 +1,7 @@
-﻿from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException
 
 from app.agents.competitor_agent import analyze_competitors
+from app.agents.gtm_strategy_agent import run_gtm_research
 from app.agents.market_research_agent import run_market_research
 from app.agents.mvp_feature_agent import recommend_mvp_features
 from app.agents.swot_risk_agent import analyze_swot_risks
@@ -26,7 +27,7 @@ router = APIRouter(
 @router.post(
     "/extract",
     response_model=CombinedIdeaExtractResponse,
-    summary="Extract startup idea and run market research, opportunity, competitor, and MVP feature analysis",
+    summary="Extract startup idea and run market research, opportunity, competitor, MVP feature, GTM strategy, and SWOT/risk analysis",
 )
 def extract_startup_idea(payload: IdeaExtractRequest):
 
@@ -170,7 +171,37 @@ def extract_startup_idea(payload: IdeaExtractRequest):
 
 
     # =============================================
-    # STEP 5: Return combined response
+    # STEP 5: Karen's GTM Strategy Agent
+    # =============================================
+
+    gtm_strategy = None
+    gtm_error = None
+
+    try:
+
+        gtm_output = run_gtm_research(
+            idea=extracted_idea,
+            geographic_scope=scope,
+            market_opportunity=market_opportunity,
+            competitor_analysis=competitor_analysis,
+        )
+
+        gtm_strategy = gtm_output.get("gtm_strategy")
+        gtm_error = gtm_output.get("gtm_analysis_error")
+
+        if not gtm_error and gtm_output.get("errors"):
+            gtm_error = (
+                "GTM strategy generation is incomplete; "
+                "review its errors and limitations."
+            )
+
+    except Exception as exc:
+
+        gtm_error = str(exc)
+
+
+    # =============================================
+    # STEP 6: Monika's SWOT & Risk Analysis Agent
     # =============================================
 
     try:
@@ -182,6 +213,11 @@ def extract_startup_idea(payload: IdeaExtractRequest):
             status="error",
             errors=[AgentError(stage="swot_analysis", message="SWOT analysis could not be completed.")],
         )
+
+
+    # =============================================
+    # STEP 7: Return combined response
+    # =============================================
 
     return CombinedIdeaExtractResponse(
         swot_risk_analysis=swot_risk_analysis,
@@ -203,4 +239,8 @@ def extract_startup_idea(payload: IdeaExtractRequest):
         mvp_recommendations=mvp_recommendations,
 
         mvp_error=mvp_error,
+
+        gtm_strategy=gtm_strategy,
+
+        gtm_error=gtm_error,
     )
