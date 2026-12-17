@@ -30,9 +30,14 @@ const formatApiError = (error) => {
 
 export const extractStartupIdea = async (ideaPayload) => {
   try {
-    const response = await apiClient.post('/api/ideas/extract', ideaPayload);
+    const response = await apiClient.post('/api/ideas/extract', ideaPayload, {
+      timeout: 5 * 60 * 1000,
+    });
     return response.data;
   } catch (error) {
+    if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT') {
+      throw new Error('Analysis timed out while waiting for the research agents. Please try again.');
+    }
     throw formatApiError(error);
   }
 };

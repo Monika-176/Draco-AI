@@ -4,6 +4,8 @@ from app.agents.competitor_agent import analyze_competitors
 from app.agents.gtm_strategy_agent import GTMStrategyAgent
 from app.agents.market_research_agent import run_market_research
 from app.agents.mvp_feature_agent import recommend_mvp_features
+from app.agents.swot_risk_agent import analyze_swot_risks
+from app.schemas.swot_schema import AgentError, SwotRiskAnalysis
 
 from app.schemas.idea_schema import (
     CombinedIdeaExtractResponse,
@@ -25,7 +27,7 @@ router = APIRouter(
 @router.post(
     "/extract",
     response_model=CombinedIdeaExtractResponse,
-    summary="Extract startup idea and run market research, opportunity, competitor, MVP feature, and GTM strategy analysis",
+    summary="Extract startup idea and run market research, opportunity, competitor, MVP feature, GTM strategy, and SWOT/risk analysis",
 )
 def extract_startup_idea(payload: IdeaExtractRequest):
 
@@ -200,10 +202,26 @@ def extract_startup_idea(payload: IdeaExtractRequest):
 
 
     # =============================================
-    # STEP 6: Return combined response
+    # STEP 6: Monika's SWOT & Risk Analysis Agent
+    # =============================================
+
+    try:
+        swot_risk_analysis = analyze_swot_risks(
+            extracted_idea, research_output, competitor_analysis
+        )
+    except Exception:
+        swot_risk_analysis = SwotRiskAnalysis(
+            status="error",
+            errors=[AgentError(stage="swot_analysis", message="SWOT analysis could not be completed.")],
+        )
+
+
+    # =============================================
+    # STEP 7: Return combined response
     # =============================================
 
     return CombinedIdeaExtractResponse(
+        swot_risk_analysis=swot_risk_analysis,
 
         idea=extracted_idea,
 
