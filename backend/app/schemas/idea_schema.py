@@ -105,3 +105,5 @@ class CombinedIdeaExtractResponse(BaseModel):
     competitor_error: Optional[str] = None
     mvp_recommendations: Optional[Dict[str, Any]] = None
     mvp_error: Optional[str] = None
+    gtm_strategy: Optional[Dict[str, Any]] = None
+    gtm_error: Optional[str] = None
