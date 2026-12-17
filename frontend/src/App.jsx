@@ -7,8 +7,8 @@ import AnalysisResults from './components/AnalysisResults';
 import MarketOpportunityResults from './components/MarketOpportunityResults';
 import CompetitorResults from './components/CompetitorResults';
 import MVPRecommendationsResults from './components/MVPRecommendationsResults';
-import GTMStrategyResults from './components/GTMStrategyResults';
 import SwotRiskResults from './components/SwotRiskResults';
+import GTMStrategyResults from './components/GTMStrategyResults';
 import { extractStartupIdea } from './services/api';
 
 export default function App() {
@@ -45,9 +45,9 @@ export default function App() {
         competitor_error: data?.competitor_error || null,
         mvp_recommendations: data?.mvp_recommendations || null,
         mvp_error: data?.mvp_error || null,
+        swot_risk_analysis: data?.swot_risk_analysis || null,
         gtm_strategy: data?.gtm_strategy || null,
         gtm_error: data?.gtm_error || null,
-        swot_risk_analysis: data?.swot_risk_analysis || null,
       };
 
       setAnalysisResult(normalizedRecord);
@@ -130,6 +130,7 @@ export default function App() {
                   competitorError={analysisResult?.competitor_error}
                 />
 
+                <SwotRiskResults data={analysisResult?.swot_risk_analysis} />
                 <MVPRecommendationsResults
                   mvpData={analysisResult?.mvp_recommendations}
                   mvpError={analysisResult?.mvp_error}
@@ -141,8 +142,6 @@ export default function App() {
                   gtmError={analysisResult?.gtm_error}
                   isLoading={isLoading}
                 />
-
-                <SwotRiskResults data={analysisResult?.swot_risk_analysis} />
               </div>
             </div>
 
