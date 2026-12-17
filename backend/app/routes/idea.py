@@ -1,8 +1,9 @@
-﻿
-from fastapi import APIRouter, HTTPException
+﻿from fastapi import APIRouter, HTTPException
 
 from app.agents.competitor_agent import analyze_competitors
+from app.agents.gtm_strategy_agent import run_gtm_research
 from app.agents.market_research_agent import run_market_research
+from app.agents.mvp_feature_agent import recommend_mvp_features
 
 from app.schemas.idea_schema import (
     CombinedIdeaExtractResponse,
@@ -24,7 +25,7 @@ router = APIRouter(
 @router.post(
     "/extract",
     response_model=CombinedIdeaExtractResponse,
-    summary="Extract startup idea and run market research, opportunity and competitor analysis",
+    summary="Extract startup idea and run market research, opportunity, competitor, MVP feature, and GTM strategy analysis",
 )
 def extract_startup_idea(payload: IdeaExtractRequest):
 
@@ -61,6 +62,7 @@ def extract_startup_idea(payload: IdeaExtractRequest):
 
     market_research = None
     market_opportunity = None
+    research_output = None
 
     research_error = None
     market_opportunity_error = None
@@ -136,7 +138,68 @@ def extract_startup_idea(payload: IdeaExtractRequest):
 
 
     # =============================================
-    # STEP 4: Return combined response
+    # STEP 4: MVP Feature Recommendation Agent
+    # =============================================
+
+    mvp_recommendations = None
+    mvp_error = None
+
+    try:
+
+        mvp_context = research_output if research_output is not None else market_opportunity
+
+        mvp_recommendations = recommend_mvp_features(
+            extracted_idea=extracted_idea,
+            market_context=mvp_context,
+            competitor_analysis=competitor_analysis,
+        )
+
+        if mvp_recommendations.get("status") == "error":
+
+            errors_list = mvp_recommendations.get("errors") or []
+            mvp_error = (
+                errors_list[0].get("message")
+                if errors_list and isinstance(errors_list[0], dict)
+                else "MVP feature recommendations could not be generated."
+            )
+
+    except Exception as exc:
+
+        mvp_error = str(exc)
+
+
+    # =============================================
+    # STEP 5: Karen's GTM Strategy Agent
+    # =============================================
+
+    gtm_strategy = None
+    gtm_error = None
+
+    try:
+
+        gtm_output = run_gtm_research(
+            idea=extracted_idea,
+            geographic_scope=scope,
+            market_opportunity=market_opportunity,
+            competitor_analysis=competitor_analysis,
+        )
+
+        gtm_strategy = gtm_output.get("gtm_strategy")
+        gtm_error = gtm_output.get("gtm_analysis_error")
+
+        if not gtm_error and gtm_output.get("errors"):
+            gtm_error = (
+                "GTM strategy generation is incomplete; "
+                "review its errors and limitations."
+            )
+
+    except Exception as exc:
+
+        gtm_error = str(exc)
+
+
+    # =============================================
+    # STEP 6: Return combined response
     # =============================================
 
     return CombinedIdeaExtractResponse(
@@ -154,4 +217,12 @@ def extract_startup_idea(payload: IdeaExtractRequest):
         competitor_analysis=competitor_analysis,
 
         competitor_error=competitor_error,
+
+        mvp_recommendations=mvp_recommendations,
+
+        mvp_error=mvp_error,
+
+        gtm_strategy=gtm_strategy,
+
+        gtm_error=gtm_error,
     )

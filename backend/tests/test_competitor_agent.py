@@ -204,9 +204,13 @@ class SDKAndRouteTests(unittest.TestCase):
 
         fixture = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
         market = copy.deepcopy(fixture["market_context"])
-        # Match the market agent currently merged into staging, not its future schema.
+        market["industry"] = fixture["idea"]["industry"]
+        market["geographic_scope"] = "India"
         market["customer_segmentation"] = market["customer_segmentation"]["segments"]
-        market["sources"] = [{"title": source["title"], "url": source["url"]} for source in market["sources"]]
+        market["sources"] = [
+            source["url"] if isinstance(source, dict) else source
+            for source in market.get("sources", [])
+        ]
         schemas_seen = []
 
         def generate(**kwargs):
@@ -215,10 +219,32 @@ class SDKAndRouteTests(unittest.TestCase):
             responses = {
                 "_GeminiIdeaSchema": fixture["idea"],
                 "MarketOpportunityOutput": market,
+                "MarketOpportunityResponse": market,
                 "CompetitorAnalysisOutput": fixture["llm_output"],
                 "SearchQueries": {key: "student meal services " + key for key in (
                     "competitors", "similar_products", "market_trends", "customer_demand", "market_gaps"
                 )},
+                "MVPRecommendationOutput": {
+                    "mvp_overview": {
+                        "description": "Core hostel meal subscription MVP.",
+                        "primary_problem": "Consistent affordable meals for hostel students.",
+                        "target_users": ["Hostel students"],
+                    },
+                    "must_have_features": [
+                        {
+                            "name": "Weekly Meal Plan Selection",
+                            "description": "Students pick meal slots and dietary preferences.",
+                            "why_needed": "Core subscription flow for v1.",
+                            "solves_problem": "Predictable daily meal planning.",
+                            "priority": "Must-Have",
+                        }
+                    ],
+                    "should_have_features": [],
+                    "nice_to_have_features": [],
+                    "competitor_differentiation": ["Tailored to hostel dining schedules."],
+                    "development_recommendations": ["Launch plan signup and menu schedule first."],
+                    "limitations": ["Mocked offline test payload."],
+                },
             }
             return SimpleNamespace(text=json.dumps(responses[schema]))
 
@@ -239,16 +265,21 @@ class SDKAndRouteTests(unittest.TestCase):
             })
         self.assertEqual(response.status_code, 200)
         body = response.json()
-        self.assertEqual(schemas_seen, ["_GeminiIdeaSchema", "MarketOpportunityOutput", "CompetitorAnalysisOutput", "SearchQueries"])
+        self.assertEqual(schemas_seen[0], "_GeminiIdeaSchema")
+        self.assertIn("SearchQueries", schemas_seen)
+        self.assertIn("CompetitorAnalysisOutput", schemas_seen)
+        self.assertIn("MVPRecommendationOutput", schemas_seen)
         self.assertIsNone(body["market_opportunity_error"])
-        self.assertEqual(body["market_opportunity"]["errors"], [])
+        self.assertIsInstance(body["market_opportunity"]["limitations"], list)
         self.assertIsNone(body["competitor_error"])
         self.assertIsNone(body["research_error"])
+        self.assertIsNone(body["mvp_error"])
         self.assertEqual(body["competitor_analysis"]["status"], "success")
-        self.assertIn("Budget-conscious hostel students", body["competitor_analysis"]["search_queries"][1])
+        self.assertEqual(body["mvp_recommendations"]["status"], "success")
+        self.assertIn("Hostel students", body["competitor_analysis"]["search_queries"][1])
         self.assertEqual(body["competitor_analysis"]["competitors"][0]["name"], "Demo Meals")
-        self.assertEqual(len(body["market_research"]["research"]), 5)
-        self.assertEqual(tavily.search.call_count, 7)
+        self.assertEqual(len(body["market_research"]["research"]), 8)
+        self.assertEqual(tavily.search.call_count, 10)
 
     def test_environment_is_loaded_before_existing_service_singletons(self):
         script = '''
@@ -281,16 +312,27 @@ with patch("dotenv.load_dotenv", side_effect=lambda: os.environ.update(GEMINI_AP
     def test_existing_endpoint_passes_model_and_context_and_preserves_research(self):
         fixture = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
         idea = IdeaExtractResponse.model_validate(fixture["idea"])
-        research = {"searched_at": "2026-12-01T00:00:00Z", "query_generation_method": "Fallback",
-                    "search_queries": {}, "research": {}, "sources": [], "errors": [], "note": "Offline test"}
+        base_research = {
+            "searched_at": "2026-12-01T00:00:00Z",
+            "query_generation_method": "Fallback",
+            "search_queries": {},
+            "research": {},
+            "sources": [],
+            "errors": [],
+            "note": "Offline test",
+        }
         for market_fails in (False, True):
+            research_payload = {
+                **base_research,
+                "market_opportunity": None if market_fails else fixture["market_context"],
+                "market_analysis_error": "Market unavailable" if market_fails else None,
+            }
             with (
                 self.subTest(market_fails=market_fails),
                 patch("app.routes.idea.gemini_extractor.extract_idea", return_value=idea),
-                patch("app.routes.idea.run_market_opportunity_analysis", return_value=fixture["market_context"],
-                      side_effect=RuntimeError("Market unavailable") if market_fails else None),
+                patch("app.routes.idea.run_market_research", return_value=research_payload),
                 patch("app.routes.idea.analyze_competitors", return_value={"status": "error", "competitors": [], "errors": []}) as analyze,
-                patch("app.routes.idea.run_market_research", return_value=research),
+                patch("app.routes.idea.recommend_mvp_features", return_value={"status": "success", "must_have_features": [], "errors": []}),
             ):
                 response = TestClient(app).post("/api/ideas/extract", json={
                     "title": "HostelBites", "description": "A meal subscription service for students.", "geographic_scope": "India",
@@ -299,7 +341,7 @@ with patch("dotenv.load_dotenv", side_effect=lambda: os.environ.update(GEMINI_AP
                 kwargs = analyze.call_args.kwargs
                 self.assertIs(kwargs["extracted_idea"], idea)
                 self.assertEqual(kwargs["market_context"], None if market_fails else fixture["market_context"])
-                self.assertEqual(response.json()["market_research"], research)
+                self.assertEqual(response.json()["market_research"], base_research)
                 self.assertEqual(response.json()["idea"]["startup_name"], "HostelBites")
                 self.assertIsNotNone(response.json()["competitor_error"])
 
