@@ -15,6 +15,7 @@ _BACKEND_ENV = Path(__file__).resolve().parents[2] / ".env"
 load_dotenv(dotenv_path=_BACKEND_ENV if _BACKEND_ENV.exists() else None, override=False)
 
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_FALLBACK_MODEL = "gemini-3.6-flash"
 
 
 def _is_transient_error(exc: Exception) -> bool:
@@ -46,12 +47,12 @@ class GeminiGTMAnalyzer:
         load_dotenv(dotenv_path=_BACKEND_ENV if _BACKEND_ENV.exists() else None, override=False)
         self.api_key = os.getenv("GEMINI_API_KEY", "").strip()
         self.model_name = os.getenv("GEMINI_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
-        self.fallback_model_name = os.getenv("GEMINI_FALLBACK_MODEL", "").strip()
+        self.fallback_model_name = os.getenv("GEMINI_FALLBACK_MODEL", DEFAULT_FALLBACK_MODEL).strip() or DEFAULT_FALLBACK_MODEL
 
     def _get_client(self):
         self._refresh_config()
-        if not self.api_key:
-            raise ValueError("GEMINI_API_KEY is missing.")
+        if not self.api_key or self.api_key == "your_gemini_api_key_here":
+            raise ValueError("GEMINI_API_KEY is missing or not configured.")
         return genai.Client(api_key=self.api_key)
 
     def _prepare_research_context(self, gtm_research):
