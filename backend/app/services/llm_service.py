@@ -18,6 +18,12 @@ _BACKEND_ENV = Path(__file__).resolve().parents[2] / ".env"
 load_dotenv(dotenv_path=_BACKEND_ENV if _BACKEND_ENV.exists() else None, override=False)
 
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_FALLBACK_MODEL = "gemini-3.6-flash"
+
+
+def get_fallback_model(primary_model: str) -> str:
+    candidate = os.getenv("GEMINI_FALLBACK_MODEL", DEFAULT_FALLBACK_MODEL).strip() or DEFAULT_FALLBACK_MODEL
+    return candidate if candidate != primary_model else ""
 
 
 class _GeminiIdeaSchema(BaseModel):
@@ -70,6 +76,7 @@ class GeminiIdeaExtractor:
         self.api_key = os.getenv("GEMINI_API_KEY", "").strip()
         # Configurable via GEMINI_MODEL in environment; defaults to gemini-3.5-flash-lite
         self.model_name = os.getenv("GEMINI_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
+        self.fallback_model_name = get_fallback_model(self.model_name)
 
     def _get_client(self) -> genai.Client:
         self._refresh_config()
@@ -102,50 +109,58 @@ STARTUP SUBMISSION:
 """.strip()
 
     def _generate_with_retry(self, client: genai.Client, prompt: str):
-        max_retries = 3
-        backoff_seconds = [1.5, 3.0, 5.0]
+        max_retries = 2
+        backoff_seconds = [1.5, 3.0]
         last_exc: Exception | None = None
+        models = [self.model_name] + ([self.fallback_model_name] if self.fallback_model_name else [])
 
-        for attempt in range(max_retries + 1):
-            try:
-                return client.models.generate_content(
-                    model=self.model_name,
-                    contents=prompt,
-                    config=types.GenerateContentConfig(
-                        response_mime_type="application/json",
-                        response_schema=_GeminiIdeaSchema,
-                        temperature=0.2,
-                    ),
-                )
-            except APIError as exc:
-                status = getattr(exc, "code", None) or 502
-                if status in (400, 401, 403):
+        for model_idx, model in enumerate(models):
+            for attempt in range(max_retries + 1):
+                try:
+                    return client.models.generate_content(
+                        model=model,
+                        contents=prompt,
+                        config=types.GenerateContentConfig(
+                            response_mime_type="application/json",
+                            response_schema=_GeminiIdeaSchema,
+                            temperature=0.2,
+                        ),
+                    )
+                except APIError as exc:
+                    status = getattr(exc, "code", None) or 502
+                    if status in (400, 401, 403):
+                        raise LLMServiceError(
+                            message="Authentication failed with Gemini API. Verify GEMINI_API_KEY.",
+                            status_code=401,
+                        ) from exc
+                    if _is_transient_error(exc):
+                        last_exc = exc
+                        if attempt < max_retries:
+                            time.sleep(backoff_seconds[attempt])
+                            continue
+                        if model_idx + 1 < len(models):
+                            break
+                    if status == 429:
+                        raise LLMServiceError(
+                            message="Gemini API rate limit exceeded. Please try again shortly.",
+                            status_code=429,
+                        ) from exc
                     raise LLMServiceError(
-                        message="Authentication failed with Gemini API. Verify GEMINI_API_KEY.",
-                        status_code=401,
+                        message=f"Gemini API error: {exc.message}",
+                        status_code=502,
                     ) from exc
-                if _is_transient_error(exc) and attempt < max_retries:
-                    last_exc = exc
-                    time.sleep(backoff_seconds[attempt])
-                    continue
-                if status == 429:
+                except Exception as exc:
+                    if _is_transient_error(exc):
+                        last_exc = exc
+                        if attempt < max_retries:
+                            time.sleep(backoff_seconds[attempt])
+                            continue
+                        if model_idx + 1 < len(models):
+                            break
                     raise LLMServiceError(
-                        message="Gemini API rate limit exceeded. Please try again shortly.",
-                        status_code=429,
+                        message=f"Unexpected error communicating with Gemini API: {str(exc)}",
+                        status_code=502,
                     ) from exc
-                raise LLMServiceError(
-                    message=f"Gemini API error: {exc.message}",
-                    status_code=502,
-                ) from exc
-            except Exception as exc:
-                if _is_transient_error(exc) and attempt < max_retries:
-                    last_exc = exc
-                    time.sleep(backoff_seconds[attempt])
-                    continue
-                raise LLMServiceError(
-                    message=f"Unexpected error communicating with Gemini API: {str(exc)}",
-                    status_code=502,
-                ) from exc
 
         raise LLMServiceError(
             message=f"Gemini API temporary error after retries: {str(last_exc)}",
