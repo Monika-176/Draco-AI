@@ -193,6 +193,25 @@ class CompetitorTests(unittest.TestCase):
         self.set_analysis(self.fixture["llm_output"])
         self.assertEqual(len(agent.analyze_competitors(self.idea)["competitors"]), 1)
 
+    def test_gaps_citing_retrieved_search_source_are_kept(self):
+        extra_url = "https://research.example/agritech-gap"
+        self.search.return_value = self.fixture["search_results"] + [
+            {"title": "Agritech gap report", "url": extra_url, "content": "No competitor offers scheduled pickup for small buyers."}
+        ]
+        self.fixture["llm_output"]["market_gaps"] = [
+            {"text": "Small buyers lack scheduled pickup options.", "source_urls": [extra_url]}
+        ]
+        self.fixture["llm_output"]["differentiation_suggestions"] = [
+            {"text": "Add scheduled pickup slots.", "source_urls": [extra_url]}
+        ]
+        self.set_analysis(self.fixture["llm_output"])
+        result = agent.analyze_competitors(self.idea)
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(len(result["gaps"]), 1)
+        self.assertEqual(len(result["differentiation_suggestions"]), 1)
+        self.assertEqual(result["competitive_insights"]["market_gaps"][0]["source_urls"], [extra_url])
+
     def test_non_web_urls_and_empty_content_ignored(self):
         self.search.return_value = [{"url": "javascript:alert(1)", "content": "irrelevant"}, {"url": "https://example.com", "content": ""}]
         self.assertEqual(agent.analyze_competitors(self.idea)["status"], "no_results")
@@ -296,14 +315,20 @@ class SDKAndRouteTests(unittest.TestCase):
 import os
 from unittest.mock import patch
 os.environ.pop("GEMINI_API_KEY", None)
-with patch("dotenv.load_dotenv", side_effect=lambda: os.environ.update(GEMINI_API_KEY="offline-startup-test")):
+with patch("dotenv.load_dotenv", side_effect=lambda *args, **kwargs: os.environ.update(GEMINI_API_KEY="offline-startup-test")):
     import app.main
     from app.services.llm_service import gemini_extractor
     from app.services.query_generator import gemini_query_generator
     assert gemini_extractor.api_key == "offline-startup-test"
     assert gemini_query_generator.api_key == "offline-startup-test"
 '''
-        result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=30)
+        result = subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=Path(__file__).resolve().parents[1],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_pinned_gemini_sdk_serializes_schema_without_network(self):
@@ -311,7 +336,7 @@ with patch("dotenv.load_dotenv", side_effect=lambda: os.environ.update(GEMINI_AP
         response = {"candidates": [{"content": {"parts": [{"text": "{}"}], "role": "model"}, "finishReason": "STOP"}]}
         with patch.object(client._api_client, "request", return_value=response) as request:
             client.models.generate_content(
-                model="gemini-2.5-flash", contents="Offline serialization test",
+                model="gemini-3.5-flash-lite", contents="Offline serialization test",
                 config=types.GenerateContentConfig(
                     response_mime_type="application/json", response_schema=CompetitorAnalysisOutput,
                     http_options=types.HttpOptions(timeout=60000),
