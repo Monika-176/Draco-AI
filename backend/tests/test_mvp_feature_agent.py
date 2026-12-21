@@ -1,7 +1,7 @@
 from unittest.mock import patch
 from fastapi.testclient import TestClient
 
-from app.agents.mvp_feature_agent import recommend_mvp_features
+from app.agents.mvp_feature_agent import _summarize_market_context, recommend_mvp_features
 from app.main import app
 from app.schemas.idea_schema import IdeaExtractResponse
 from app.schemas.mvp_schema import MVPFeatureItem, MVPOverview, MVPRecommendationOutput
@@ -144,3 +144,43 @@ def test_pipeline_endpoint_includes_mvp_recommendations_without_breaking_m2():
     assert body["competitor_analysis"]["status"] == "no_results"
     assert body["mvp_recommendations"]["status"] == "success"
     assert body["mvp_error"] is None
+
+
+def test_summarize_market_context_preserves_current_schema_fields():
+    summary = _summarize_market_context({
+        "industry": "AgriTech",
+        "geographic_scope": "India",
+        "market_size": {
+            "tam": {
+                "value": "$10B",
+                "year": "2025",
+                "geography": "India",
+                "notes": "Total addressable agriculture marketplace demand",
+            }
+        },
+        "trends": [
+            {
+                "trend": "Direct farm-to-consumer adoption",
+                "description": "Urban buyers increasingly purchase directly from growers.",
+            }
+        ],
+        "customer_segments": [
+            {
+                "name": "Smallholder farmers",
+                "description": "Regional produce growers seeking reliable buyers.",
+                "needs": ["Predictable orders"],
+                "pain_points": ["High intermediary commissions"],
+            }
+        ],
+        "primary_target_segments": ["Smallholder farmers"],
+        "secondary_target_segments": ["Local restaurants"],
+        "limitations": ["Estimates require local validation."],
+    })
+
+    assert summary["customer_segments"][0]["segment"] == "Smallholder farmers"
+    assert summary["customer_segments"][0]["pain_points"] == ["High intermediary commissions"]
+    assert summary["trends"][0]["trend"] == "Direct farm-to-consumer adoption"
+    assert summary["market_size"]["tam"]["value"] == "$10B"
+    assert summary["primary_target_segments"] == ["Smallholder farmers"]
+    assert summary["secondary_target_segments"] == ["Local restaurants"]
+    assert summary["limitations"] == ["Estimates require local validation."]
