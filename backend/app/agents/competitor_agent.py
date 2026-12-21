@@ -61,7 +61,8 @@ def _url(value):
         parts = urlsplit(value.strip())
         if parts.scheme not in ("http", "https") or not parts.hostname or parts.username:
             return ""
-        return urlunsplit((parts.scheme, parts.netloc.lower(), parts.path.rstrip("/"), parts.query, ""))
+        netloc = parts.netloc.lower().removeprefix("www.")
+        return urlunsplit((parts.scheme, netloc, parts.path.rstrip("/"), parts.query, ""))
     except ValueError:
         return ""
 
@@ -107,15 +108,42 @@ def _context(idea, context):
     }, scope, limitations
 
 
+def _normalize_text(value):
+    translated = (
+        value.replace("\u2019", "'")
+        .replace("\u2018", "'")
+        .replace("\u201c", '"')
+        .replace("\u201d", '"')
+        .replace("\u2013", "-")
+        .replace("\u2014", "-")
+    )
+    return " ".join(translated.split())
+
+
+def _is_official_website(url: str, company_name: str) -> bool:
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower().removeprefix("www.")
+    path = (parts.path or "").lower()
+    if any(token in host for token in ("youtube.com", "youtu.be", "linkedin.com", "medium.com", "wikipedia.org")):
+        return False
+    if path.endswith(".pdf") or any(seg in path for seg in ("/blog/", "/news/", "/article/", "/articles/", "/papers/", "/report/")):
+        return False
+    compact_name = re.sub(r"[^a-z0-9]", "", company_name.lower())
+    compact_host = re.sub(r"[^a-z0-9]", "", host.split(".")[0])
+    if compact_name and len(compact_name) >= 3 and compact_name not in compact_host and compact_host not in compact_name:
+        return False
+    return True
+
+
 def _queries(idea, context, scope):
     """Two bounded searches without another LLM call or broad market-research run."""
-    solution = _text(idea.solution, 220)
-    audience = _text(idea.target_audience, 120)
-    industry = _text(idea.industry, 80)
-    segments = " ".join(item["name"] for item in context["segments"][:2])[:120]
+    solution = _text(idea.solution, 140)
+    audience = _text(idea.target_audience, 100)
+    industry = _text(idea.industry, 60)
+    segments = " ".join(item["name"] for item in context["segments"][:2])[:100]
     return list(dict.fromkeys([
-        f"{industry} {solution} competitors for {audience} {scope}",
-        f"{solution} alternatives features {segments or audience} {scope}",
+        f"top {industry} startups companies competitors {audience} {scope} -filetype:pdf -site:youtube.com",
+        f"{solution} alternatives competitors platforms {segments or audience} {scope} -filetype:pdf -site:youtube.com",
     ]))
 
 
@@ -140,8 +168,10 @@ explicit evidence of a limitation; a feature not mentioned is NOT a weakness.
 Leave unsupported lists empty. Website must be an official company URL present in
 the retrieved URLs, otherwise null. Do not mistake a directory/review site for it.
 Market context guides relevance only; it is not proof about competitors.
-Gaps and differentiation suggestions are hypotheses, with source_urls from the
-competitors you retained. Never claim exhaustive coverage or absence of competition.
+Gaps and differentiation suggestions are hypotheses: include 2 to 4 concise market_gaps
+and 2 to 4 differentiation_suggestions whenever at least one competitor is retained, using
+exact source_urls copied verbatim from those retained competitors. Never claim exhaustive
+coverage or absence of competition.
 Return all fields of the requested JSON schema, including empty arrays where needed.
 """.strip()
     payload = {
@@ -154,25 +184,33 @@ Return all fields of the requested JSON schema, including empty arrays where nee
         http_options=types.HttpOptions(timeout=60000),
     )
 
-    max_retries = 3
-    backoff_seconds = [2.0, 4.0, 8.0]
+    backoff_seconds = [2.0, 4.0]
     last_exc = None
     response = None
+    models = [(provider.model_name, 2)]
+    if provider.fallback_model_name and provider.fallback_model_name != provider.model_name:
+        models.append((provider.fallback_model_name, 0))
 
-    for attempt in range(max_retries + 1):
-        try:
-            response = client.models.generate_content(
-                model=provider.model_name,
-                contents=json.dumps(payload, ensure_ascii=False),
-                config=config,
-            )
+    for model_idx, (model, model_retries) in enumerate(models):
+        for attempt in range(model_retries + 1):
+            try:
+                response = client.models.generate_content(
+                    model=model,
+                    contents=json.dumps(payload, ensure_ascii=False),
+                    config=config,
+                )
+                break
+            except Exception as exc:
+                if _is_transient_error(exc):
+                    last_exc = exc
+                    if attempt < model_retries:
+                        time.sleep(backoff_seconds[attempt])
+                        continue
+                    if model_idx + 1 < len(models):
+                        break
+                raise exc
+        if response is not None:
             break
-        except Exception as exc:
-            if _is_transient_error(exc) and attempt < max_retries:
-                last_exc = exc
-                time.sleep(backoff_seconds[attempt])
-                continue
-            raise exc
 
     if response is None:
         raise RuntimeError(f"Competitor analysis failed after retries: {last_exc}")
@@ -183,8 +221,9 @@ Return all fields of the requested JSON schema, including empty arrays where nee
 def _claim(claim: EvidenceClaim, sources: dict) -> dict | None:
     source = sources.get(_url(claim.source_url))
     quote = " ".join(claim.quote.split())
-    content = " ".join(source["content"].split()) if source else ""
-    if not source or not claim.text.strip() or len(quote) < 12 or quote not in content:
+    norm_quote = _normalize_text(quote).casefold()
+    norm_content = _normalize_text(source["content"]).casefold() if source else ""
+    if not source or not claim.text.strip() or len(quote) < 12 or norm_quote not in norm_content:
         return None
     return {"text": claim.text.strip(), "source_url": source["url"], "quote": quote}
 
@@ -203,7 +242,8 @@ def _ground(analysis, idea, sources):
                 or f" {name} " not in f" {source_text} " or not item.relevance.strip()):
             removed += 1
             continue
-        website = by_url.get(_url(item.website), {}).get("url")
+        candidate_website = by_url.get(_url(item.website), {}).get("url")
+        website = candidate_website if candidate_website and _is_official_website(candidate_website, item.name) else None
         host = (urlsplit(website).hostname or "").removeprefix("www.") if website else ""
         if name in names or (host and host in websites):
             continue
@@ -231,14 +271,20 @@ def _ground(analysis, idea, sources):
         })
         if len(competitors) >= 5:
             break
-    allowed = {url for competitor in competitors for url in competitor["source_urls"]}
     insights = []
     for field in ("market_gaps", "differentiation_suggestions"):
         valid = []
         for item in getattr(analysis, field):
             urls = list(dict.fromkeys(by_url.get(_url(url), {}).get("url", "") for url in item.source_urls))
-            if item.text.strip() and urls and all(url in allowed for url in urls):
-                valid.append({"text": item.text.strip(), "basis": "hypothesis_to_validate", "source_urls": urls})
+            # Allow any real retrieved search URL when competitors were retained (not just summary URLs);
+            # keep empty when no competitors survived validation.
+            valid_urls = (
+                [url for url in urls if url and _url(url) in by_url]
+                if competitors
+                else []
+            )
+            if item.text.strip() and valid_urls:
+                valid.append({"text": item.text.strip(), "basis": "hypothesis_to_validate", "source_urls": valid_urls})
             else:
                 removed += 1
         insights.append(valid)
@@ -299,7 +345,7 @@ def analyze_competitors(
                     continue
                 url = _url(result.get("url"))
                 content = _text(result.get("content"), 5000)
-                if url and content and url not in sources and len(sources) < 10:
+                if url and content and url not in sources and len(sources) < 12:
                     sources[url] = {"url": result["url"].strip(), "title": _text(result.get("title")), "content": content}
         except Exception:
             error("search", "A competitor search failed. Check Tavily availability, credentials and quota.")
