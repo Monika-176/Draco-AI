@@ -30,8 +30,8 @@ def create_tavily_client():
     _refresh_env()
     api_key = os.getenv("TAVILY_API_KEY", "").strip()
 
-    if not api_key:
-        raise ValueError("TAVILY_API_KEY is missing.")
+    if not api_key or api_key in ("your_tavily_key", "your_tavily_api_key_here"):
+        raise ValueError("TAVILY_API_KEY is missing or not configured.")
 
     return TavilyClient(api_key=api_key)
 
