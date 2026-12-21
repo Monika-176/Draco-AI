@@ -4,7 +4,10 @@
 
 import json
 import os
+import time
+from pathlib import Path
 
+from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 from google.genai.errors import APIError
@@ -12,6 +15,32 @@ from pydantic import BaseModel, ValidationError
 
 from app.schemas.idea_schema import IdeaExtractResponse
 from app.services.research_prompt import RESEARCH_QUERY_PROMPT
+
+_BACKEND_ENV = Path(__file__).resolve().parents[2] / ".env"
+load_dotenv(dotenv_path=_BACKEND_ENV if _BACKEND_ENV.exists() else None, override=False)
+
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_FALLBACK_MODEL = "gemini-3.6-flash"
+
+
+def _is_transient_error(exc: Exception) -> bool:
+    status = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+    if status in (429, 500, 502, 503, 504):
+        return True
+    msg = str(exc).lower()
+    return any(
+        token in msg
+        for token in (
+            "503",
+            "unavailable",
+            "high demand",
+            "overloaded",
+            "resource_exhausted",
+            "rate limit",
+            "temporarily",
+            "deadline exceeded",
+        )
+    )
 
 
 # Structured output expected from Gemini.
@@ -29,18 +58,18 @@ class SearchQueries(BaseModel):
 class GeminiQueryGenerator:
 
     def __init__(self):
+        self._refresh_config()
 
+    def _refresh_config(self):
+        load_dotenv(dotenv_path=_BACKEND_ENV if _BACKEND_ENV.exists() else None, override=False)
         self.api_key = os.getenv("GEMINI_API_KEY", "").strip()
-
-        self.model_name = os.getenv(
-            "GEMINI_MODEL",
-            "gemini-2.5-flash"
-        ).strip()
+        self.model_name = os.getenv("GEMINI_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
+        self.fallback_model_name = os.getenv("GEMINI_FALLBACK_MODEL", DEFAULT_FALLBACK_MODEL).strip() or DEFAULT_FALLBACK_MODEL
 
     def _get_client(self):
-
-        if not self.api_key:
-            raise ValueError("GEMINI_API_KEY is missing.")
+        self._refresh_config()
+        if not self.api_key or self.api_key == "your_gemini_api_key_here":
+            raise ValueError("GEMINI_API_KEY is missing or not configured.")
 
         return genai.Client(api_key=self.api_key)
 
@@ -85,31 +114,55 @@ one for each research category.
 
         prompt = self._build_prompt(idea)
 
-        try:
+        max_retries = 2
+        backoff_seconds = [1.5, 3.0]
+        response = None
+        models = [self.model_name]
+        if self.fallback_model_name and self.fallback_model_name != self.model_name:
+            models.append(self.fallback_model_name)
 
-            response = client.models.generate_content(
-                model=self.model_name,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    response_schema=SearchQueries,
-                    temperature=0.3,
-                ),
-            )
+        for model_idx, model in enumerate(models):
+            for attempt in range(max_retries + 1):
+                try:
 
-        except APIError as exc:
+                    response = client.models.generate_content(
+                        model=model,
+                        contents=prompt,
+                        config=types.GenerateContentConfig(
+                            response_mime_type="application/json",
+                            response_schema=SearchQueries,
+                            temperature=0.3,
+                        ),
+                    )
+                    break
 
-            raise RuntimeError(
-                f"Gemini query generation API error: {exc}"
-            ) from exc
+                except APIError as exc:
 
-        except Exception as exc:
+                    if _is_transient_error(exc):
+                        if attempt < max_retries:
+                            time.sleep(backoff_seconds[attempt])
+                            continue
+                        if model_idx + 1 < len(models):
+                            break
+                    raise RuntimeError(
+                        f"Gemini query generation API error: {exc}"
+                    ) from exc
 
-            raise RuntimeError(
-                f"Unexpected Gemini query generation error: {exc}"
-            ) from exc
+                except Exception as exc:
 
-        if not response.text:
+                    if _is_transient_error(exc):
+                        if attempt < max_retries:
+                            time.sleep(backoff_seconds[attempt])
+                            continue
+                        if model_idx + 1 < len(models):
+                            break
+                    raise RuntimeError(
+                        f"Unexpected Gemini query generation error: {exc}"
+                    ) from exc
+            if response is not None:
+                break
+
+        if response is None or not response.text:
 
             raise RuntimeError(
                 "Gemini returned an empty query-generation response."
