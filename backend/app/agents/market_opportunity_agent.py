@@ -1,4 +1,10 @@
-﻿import json
+﻿"""DEPRECATED / UNUSED: Superseded by app.services.market_analysis_service (called via market_research_agent).
+
+Kept temporarily for reference; this module uses a legacy schema (`customer_segmentation`)
+and is not wired into the FastAPI routes.
+"""
+
+import json
 import os
 import time
 from datetime import datetime, timezone
