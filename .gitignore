@@ -25,3 +25,8 @@ __pycache__/
 .DS_Store
 
 frontend/dist/
+
+# Local tooling and agent metadata
+.tools/
+.agents/
+skills-lock.json
