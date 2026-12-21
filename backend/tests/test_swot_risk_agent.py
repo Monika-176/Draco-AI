@@ -128,3 +128,15 @@ def test_outage_keeps_cited_competitor_evidence():
     assert result.findings[0].source_url == URL
     assert result.findings[0].insight in result.swot.threats
     assert result.errors[0].stage == "synthesis"
+
+
+def test_outage_keeps_short_valid_competitor_quote():
+    short_quote = "Pickup scheduler"  # 16 chars: valid for competitor agent (>=12), <20 for _source()
+    rivals = {"competitors": [{"name": "Demo", "evidence": {
+        "summary": [{"source_url": URL, "quote": short_quote}]
+    }}]}
+    with patch.object(agent, "_generate", side_effect=TimeoutError()):
+        result = agent.analyze_swot_risks(idea("Grid", "Schedule pickups"), research(), rivals)
+    assert result.status == "partial"
+    assert any(f.quote == short_quote for f in result.findings)
+    assert result.errors[0].stage == "synthesis"
