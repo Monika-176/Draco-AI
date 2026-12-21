@@ -1,4 +1,8 @@
 
+"""Manual live-API verification script (not an offline pytest unit test).
+Run directly with: python -m tests.test_gtm_agent
+"""
+
 import json
 from dotenv import load_dotenv
 # Load environment variables before importing the GTM agent
