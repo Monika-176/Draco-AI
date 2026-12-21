@@ -76,33 +76,43 @@ def _generate(idea, passages):
             "official regulator guidance for the applicable jurisdiction, first-party product docs and "
             "empirical studies. Omit weak, promotional, mismatched and unsupported claims. Never infer "
             "profitability, compliance, market size or achievable scale from general trends. "
-            "Use no numbers absent from the cited quote. Omit unsupported topics. At most 12 findings."
+            "Use no numbers absent from the cited quote. Do NOT put any counts, durations, percentages, "
+            "or numbers (such as '5 customers', '30-day pilot', or '35%') in insight OR action unless "
+            "that exact number appears in the cited quote. Omit unsupported topics. At most 12 findings."
         ),
         response_schema=ResearchSynthesis,
         response_mime_type="application/json",
         temperature=0.1,
-        http_options=types.HttpOptions(timeout=25000),
+        http_options=types.HttpOptions(timeout=60000),
     )
 
-    max_retries = 3
-    backoff_seconds = [1.5, 3.0, 5.0]
+    backoff_seconds = [1.5, 3.0]
     last_exc = None
     response = None
+    models = [(provider.model_name, 2)]
+    if provider.fallback_model_name and provider.fallback_model_name != provider.model_name:
+        models.append((provider.fallback_model_name, 0))
 
-    for attempt in range(max_retries + 1):
-        try:
-            response = client.models.generate_content(
-                model=provider.model_name,
-                contents=payload,
-                config=config,
-            )
+    for model_idx, (model, model_retries) in enumerate(models):
+        for attempt in range(model_retries + 1):
+            try:
+                response = client.models.generate_content(
+                    model=model,
+                    contents=payload,
+                    config=config,
+                )
+                break
+            except Exception as exc:
+                if _is_transient_error(exc):
+                    last_exc = exc
+                    if attempt < model_retries:
+                        time.sleep(backoff_seconds[attempt])
+                        continue
+                    if model_idx + 1 < len(models):
+                        break
+                raise exc
+        if response is not None:
             break
-        except Exception as exc:
-            if _is_transient_error(exc) and attempt < max_retries:
-                last_exc = exc
-                time.sleep(backoff_seconds[attempt])
-                continue
-            raise exc
 
     if response is None:
         raise RuntimeError(f"SWOT synthesis failed after retries: {last_exc}")
@@ -140,6 +150,15 @@ def analyze_swot_risks(idea: IdeaExtractResponse, market: dict | None, competiti
         excerpts = sources.setdefault(source["url"], [])
         if source["content"] not in excerpts:
             excerpts.append(source["content"])
+    competitor_summary_quotes = {}
+    for rival in _rows(competition.get("competitors"))[:5]:
+        evidence = rival.get("evidence")
+        if isinstance(evidence, dict):
+            for summary in _rows(evidence.get("summary")):
+                quote = _text(summary.get("quote"))
+                url = _text(summary.get("source_url"))
+                if len(quote) >= 12 and url:
+                    competitor_summary_quotes.setdefault(url, []).append(quote)
     if sources:
         try:
             synthesis = _generate(idea, sources)
@@ -185,7 +204,10 @@ def analyze_swot_risks(idea: IdeaExtractResponse, market: dict | None, competiti
             for summary in _rows(evidence.get("summary")):
                 quote = _text(summary.get("quote"))
                 url = _text(summary.get("source_url"))
-                if not quote or quote not in sources.get(url, []):
+                if not quote or (
+                    quote not in sources.get(url, [])
+                    and quote not in competitor_summary_quotes.get(url, [])
+                ):
                     continue
                 finding = ResearchFinding(
                     topic="competitors", quadrant="threats",
