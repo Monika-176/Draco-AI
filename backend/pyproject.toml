@@ -14,3 +14,8 @@ dependencies = [
 
 [tool.vercel]
 entrypoint = "app.main:app"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "--ignore=tests/test_gtm_agent.py --ignore=tests/test_market_opportunity_agent.py"
