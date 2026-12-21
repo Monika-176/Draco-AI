@@ -1,4 +1,8 @@
 
+"""Manual live-API verification script (not an offline pytest unit test).
+Run directly with: python -m tests.test_market_opportunity_agent
+"""
+
 import json
 from dotenv import load_dotenv
 
@@ -26,7 +30,7 @@ sample_idea = IdeaExtractResponse(
 )
 
 
-def test_market_opportunity_agent():
+def run_market_opportunity_check():
 
     print("\nStarting Market Opportunity Analysis...\n")
 
@@ -51,4 +55,4 @@ def test_market_opportunity_agent():
 
 
 if __name__ == "__main__":
-    test_market_opportunity_agent()
+    run_market_opportunity_check()
