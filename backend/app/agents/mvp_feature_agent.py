@@ -3,13 +3,15 @@
 import json
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from dotenv import load_dotenv
 from google.genai import types
 from pydantic import ValidationError
 
-load_dotenv()
+_BACKEND_ENV = Path(__file__).resolve().parents[2] / ".env"
+load_dotenv(dotenv_path=_BACKEND_ENV if _BACKEND_ENV.exists() else None, override=False)
 
 from app.schemas.idea_schema import IdeaExtractResponse
 from app.schemas.mvp_schema import MVPFeatureItem, MVPRecommendationOutput
@@ -63,9 +65,17 @@ def _summarize_market_context(market_context: Optional[Dict[str, Any]]) -> Dict[
 
     market_opp = market_context.get("market_opportunity")
     if not isinstance(market_opp, dict):
-        market_opp = market_context if "customer_segmentation" in market_context else {}
+        if any(
+            key in market_context
+            for key in ("customer_segments", "customer_segmentation", "market_size", "trends")
+        ):
+            market_opp = market_context
+        else:
+            market_opp = {}
 
-    segments_raw = market_opp.get("customer_segmentation")
+    segments_raw = market_opp.get("customer_segments")
+    if not isinstance(segments_raw, list):
+        segments_raw = market_opp.get("customer_segmentation")
     if not isinstance(segments_raw, list):
         segments_raw = market_context.get("customer_segmentation", [])
 
@@ -74,16 +84,46 @@ def _summarize_market_context(market_context: Optional[Dict[str, Any]]) -> Dict[
         for seg in segments_raw[:5]:
             if isinstance(seg, dict):
                 segments.append({
-                    "segment": _clean_text(seg.get("segment") or seg.get("name"), 140),
+                    "segment": _clean_text(seg.get("name") or seg.get("segment"), 140),
+                    "description": _clean_text(seg.get("description"), 260),
                     "priority": _clean_text(seg.get("priority"), 60),
+                    "needs": _clean_string_list(seg.get("needs"), 5, 180),
+                    "pain_points": _clean_string_list(seg.get("pain_points"), 5, 180),
                     "core_pain_point": _clean_text(seg.get("core_pain_point"), 260),
                     "proposed_solution": _clean_text(seg.get("proposed_solution"), 260),
                 })
 
+    raw_trends = market_opp.get("trends")
+    trends: List[Dict[str, str]] = []
+    if isinstance(raw_trends, list):
+        for item in raw_trends[:5]:
+            if isinstance(item, dict) and _clean_text(item.get("trend")):
+                trends.append({
+                    "trend": _clean_text(item.get("trend"), 160),
+                    "description": _clean_text(item.get("description"), 280),
+                })
+
+    raw_market_size = market_opp.get("market_size")
+    market_size: Dict[str, Dict[str, str]] = {}
+    if isinstance(raw_market_size, dict):
+        for metric in ("tam", "sam", "som", "growth_rate"):
+            estimate = raw_market_size.get(metric)
+            if isinstance(estimate, dict) and any(estimate.get(k) for k in ("value", "notes")):
+                market_size[metric] = {
+                    k: _clean_text(estimate.get(k), 220)
+                    for k in ("value", "year", "geography", "notes")
+                    if _clean_text(estimate.get(k), 220)
+                }
+
+    overview_source = market_opp.get("market_opportunity")
+    if not isinstance(overview_source, dict):
+        overview_source = market_opp
+
     overview_fields = {
         k: _clean_text(v, 350)
-        for k, v in (market_opp.get("market_opportunity") or market_opp).items()
-        if k != "customer_segmentation" and isinstance(v, (str, int, float, bool))
+        for k, v in overview_source.items()
+        if k not in ("customer_segmentation", "customer_segments")
+        and isinstance(v, (str, int, float, bool))
     }
 
     return {
@@ -91,7 +131,16 @@ def _summarize_market_context(market_context: Optional[Dict[str, Any]]) -> Dict[
             market_context.get("geographic_scope") or market_opp.get("geographic_scope"), 120
         ),
         "market_overview_fields": overview_fields,
+        "market_size": market_size,
+        "trends": trends,
         "customer_segments": segments,
+        "primary_target_segments": _clean_string_list(
+            market_opp.get("primary_target_segments"), 5, 160
+        ),
+        "secondary_target_segments": _clean_string_list(
+            market_opp.get("secondary_target_segments"), 5, 160
+        ),
+        "limitations": _clean_string_list(market_opp.get("limitations"), 5, 240),
         "has_errors": bool(market_context.get("errors") or market_context.get("market_analysis_error")),
     }
 
@@ -204,30 +253,41 @@ Return valid JSON matching MVPRecommendationOutput:
         "competitor_analysis": competitor_summary,
     }
 
-    max_retries = 3
-    backoff_seconds = [1.5, 3.0, 5.0]
+    backoff_seconds = [1.5, 3.0]
     last_exc: Optional[Exception] = None
     response = None
+    models = [(provider.model_name, 2)]
+    if provider.fallback_model_name and provider.fallback_model_name != provider.model_name:
+        models.append((provider.fallback_model_name, 0))
 
-    for attempt in range(max_retries + 1):
-        try:
-            response = client.models.generate_content(
-                model=provider.model_name,
-                contents=json.dumps(user_payload, ensure_ascii=False),
-                config=types.GenerateContentConfig(
-                    system_instruction=system_instruction,
-                    response_mime_type="application/json",
-                    response_schema=MVPRecommendationOutput,
-                    temperature=0.25,
-                ),
-            )
+    config = types.GenerateContentConfig(
+        system_instruction=system_instruction,
+        response_mime_type="application/json",
+        response_schema=MVPRecommendationOutput,
+        temperature=0.25,
+        http_options=types.HttpOptions(timeout=45000),
+    )
+
+    for model_idx, (model, model_retries) in enumerate(models):
+        for attempt in range(model_retries + 1):
+            try:
+                response = client.models.generate_content(
+                    model=model,
+                    contents=json.dumps(user_payload, ensure_ascii=False),
+                    config=config,
+                )
+                break
+            except Exception as exc:
+                if _is_transient_error(exc):
+                    last_exc = exc
+                    if attempt < model_retries:
+                        time.sleep(backoff_seconds[attempt])
+                        continue
+                    if model_idx + 1 < len(models):
+                        break
+                raise exc
+        if response is not None:
             break
-        except Exception as exc:
-            if _is_transient_error(exc) and attempt < max_retries:
-                last_exc = exc
-                time.sleep(backoff_seconds[attempt])
-                continue
-            raise exc
 
     if response is None:
         raise RuntimeError(f"MVP generation failed after retries: {last_exc}")
