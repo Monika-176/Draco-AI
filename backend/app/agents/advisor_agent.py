@@ -15,6 +15,7 @@ _BACKEND_ENV = Path(__file__).resolve().parents[2] / ".env"
 load_dotenv(dotenv_path=_BACKEND_ENV if _BACKEND_ENV.exists() else None, override=False)
 
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_FALLBACK_MODEL = "gemini-3.6-flash"
 
 
 class _AdvisorStructuredOutput(BaseModel):
@@ -95,28 +96,34 @@ def _generate_with_retry(
     prompt: str,
     system_instruction: str,
 ):
-    max_retries = 3
-    backoff_seconds = [1.5, 3.0, 5.0]
+    max_retries = 2
+    backoff_seconds = [1.5, 3.0]
     last_exc: Optional[Exception] = None
+    fallback = os.getenv("GEMINI_FALLBACK_MODEL", DEFAULT_FALLBACK_MODEL).strip() or DEFAULT_FALLBACK_MODEL
+    models = [model_name] + ([fallback] if fallback and fallback != model_name else [])
 
-    for attempt in range(max_retries + 1):
-        try:
-            return client.models.generate_content(
-                model=model_name,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    system_instruction=system_instruction,
-                    response_mime_type="application/json",
-                    response_schema=_AdvisorStructuredOutput,
-                    temperature=0.35,
-                ),
-            )
-        except Exception as exc:
-            if _is_transient_error(exc) and attempt < max_retries:
-                last_exc = exc
-                time.sleep(backoff_seconds[attempt])
-                continue
-            raise exc
+    for model_idx, model in enumerate(models):
+        for attempt in range(max_retries + 1):
+            try:
+                return client.models.generate_content(
+                    model=model,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        system_instruction=system_instruction,
+                        response_mime_type="application/json",
+                        response_schema=_AdvisorStructuredOutput,
+                        temperature=0.35,
+                    ),
+                )
+            except Exception as exc:
+                if _is_transient_error(exc):
+                    last_exc = exc
+                    if attempt < max_retries:
+                        time.sleep(backoff_seconds[attempt])
+                        continue
+                    if model_idx + 1 < len(models):
+                        break
+                raise exc
 
     raise RuntimeError(f"Advisor call failed after retries: {last_exc}")
 
