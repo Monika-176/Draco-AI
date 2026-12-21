@@ -1,194 +1,130 @@
-﻿import React, { useState } from 'react';
-import Navbar from './components/Navbar';
-import HeroSection from './components/HeroSection';
-import FlashcardSection from './components/FlashcardSection';
+import React,{useEffect,useRef,useState} from 'react';
+import {LayoutDashboard,SquarePen,History,FileText,Globe2,ChartNoAxesCombined,ScanSearch,Grid2X2,ShieldCheck,Layers3,Route,AlertTriangle,MessagesSquare,ArrowUpRight,ArrowRight,Sun,Moon,Menu,PanelLeftClose,PanelLeftOpen,ChevronRight,Compass,FolderOpen,CheckCircle2} from 'lucide-react';
 import IdeaForm from './components/IdeaForm';
-import AnalysisResults from './components/AnalysisResults';
-import MarketOpportunityResults from './components/MarketOpportunityResults';
-import CompetitorResults from './components/CompetitorResults';
-import MVPRecommendationsResults from './components/MVPRecommendationsResults';
-import SwotRiskResults from './components/SwotRiskResults';
-import GTMStrategyResults from './components/GTMStrategyResults';
 import AdvisorChat from './components/AdvisorChat';
-import { extractStartupIdea } from './services/api';
+import Report from './components/Report';
+import Atlas from './components/Atlas';
+import {extractStartupIdea} from './services/api';
 
-export default function App() {
-  const [activeTab, setActiveTab] = useState('home');
-  const [analysisResult, setAnalysisResult] = useState(null);
-  const [savedIdeas, setSavedIdeas] = useState([]);
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState(null);
-  const [researchError, setResearchError] = useState(null);
-  const [successMessage, setSuccessMessage] = useState(null);
-
-  const scrollToSubmission = () => {
-    setActiveTab('submit');
-    const el = document.getElementById('submission-section');
-    if (el) el.scrollIntoView({ behavior: 'smooth' });
-  };
-
-  const handleAnalyzeIdea = async (payload) => {
-    setIsLoading(true);
-    setError(null);
-    setResearchError(null);
-    setSuccessMessage(null);
-
-    try {
-      const data = await extractStartupIdea(payload);
-      const ideaData = data?.idea || data;
-      const normalizedRecord = {
-        ...ideaData,
-        market_research: data?.market_research || null,
-        research_error: data?.research_error || null,
-        market_opportunity: data?.market_opportunity || null,
-        market_opportunity_error: data?.market_opportunity_error || null,
-        competitor_analysis: data?.competitor_analysis || null,
-        competitor_error: data?.competitor_error || null,
-        mvp_recommendations: data?.mvp_recommendations || null,
-        mvp_error: data?.mvp_error || null,
-        swot_risk_analysis: data?.swot_risk_analysis || null,
-        gtm_strategy: data?.gtm_strategy || null,
-        gtm_error: data?.gtm_error || null,
-      };
-
-      setAnalysisResult(normalizedRecord);
-      setResearchError(data?.research_error || null);
-      setIsLoading(false);
-      setSuccessMessage(
-        `Successfully analyzed "${ideaData.startup_name}" across extraction, market opportunity, competitors, MVP features, GTM strategy, SWOT & risk analysis, and research.`
-      );
-      setActiveTab('my-ideas');
-
-      setTimeout(() => {
-        const resEl = document.getElementById('results-section');
-        if (resEl) resEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      }, 150);
-
-      setSavedIdeas((prev) => [
-        { ...normalizedRecord, id: Date.now(), analyzedAt: new Date().toLocaleTimeString() },
-        ...prev,
-      ]);
-    } catch (err) {
-      setError(err.message || 'Failed to analyze startup idea.');
-      setIsLoading(false);
+const workspace=[
+  ['dashboard','Dashboard',LayoutDashboard],['validate','Validate idea',SquarePen],['history','Session history',History]
+];
+const agents=[
+  ['idea','Venture profile',FileText,'The problem, solution, and customers behind your idea.'],
+  ['market_research','Market research',Globe2,'Explore market signals and the evidence behind them.','research_error'],
+  ['market_opportunity','Market opportunity',ChartNoAxesCombined,'Understand market size, trends, and customer segments.','market_opportunity_error'],
+  ['competitor_analysis','Competitor analysis',ScanSearch,'Compare competing products and identify market gaps.','competitor_error'],
+  ['swot','SWOT matrix',Grid2X2,'Map internal strengths against external opportunities.'],
+  ['risks','Risk register',ShieldCheck,'Review potential risks and their mitigation plans.'],
+  ['mvp_recommendations','MVP roadmap',Layers3,'Prioritize the features that belong in a first release.','mvp_error'],
+  ['gtm_strategy','Go-to-market',Route,'Explore positioning, acquisition channels, and launch plans.','gtm_error'],
+  ['errors','Errors',AlertTriangle,'Review reported errors and incomplete results for this venture.'],
+  ['advisor','Startup advisor',MessagesSquare,'Ask follow-up questions grounded in your analysis.']
+];
+const pages=[...workspace,...agents];
+const resolvePage=()=>pages.find(([id])=>id===location.hash.slice(1))?.[0] || 'dashboard';
+const groups=[
+  ['Market intelligence','Research, opportunity & competitors',[1,2,3],Globe2,'blue'],
+  ['Strategic assessment','Venture profile, SWOT & risk',[0,4,5],Compass,'amber'],
+  ['Launch planning','Product, distribution & advisory',[6,7,8,9],Route,'green']
+];
+function reportData(id,record){
+  if(id==='swot' || id==='risks'){
+    const output=record?.swot_risk_analysis;
+    if(!output)return null;
+    const {swot,risks,...evidence}=output;
+    return id==='swot'?{...swot,...evidence}:{risks,...evidence};
+  }
+  return record?.[id];
+}
+function reportError(id,errorKey,record){
+  if(id==='swot' || id==='risks'){
+    const messages=record?.swot_risk_analysis?.errors?.map(e=>e?.message).filter(Boolean);
+    return messages?.length?messages.join(' '):undefined;
+  }
+  return record?.[errorKey];
+}
+function ErrorsPage({record}) {
+  if (!record) return null;
+  const sections = agents.filter(([id]) => !['idea', 'risks', 'errors', 'advisor'].includes(id)).map(([id, title, , , errorKey]) => {
+    const report = id === 'swot' ? record.swot_risk_analysis : record[id];
+    const displayTitle = id === 'swot' ? 'SWOT and risk analysis' : title;
+    const messages = [];
+    if (errorKey && record[errorKey]) messages.push(record[errorKey]);
+    if (Array.isArray(report?.errors)) {
+      report.errors.forEach((err) => {
+        const msg = typeof err === 'string' ? err : [err?.stage || err?.category, err?.message].filter(Boolean).join(': ');
+        if (msg && !messages.includes(msg)) messages.push(msg);
+      });
     }
-  };
+    const status = report?.status;
+    const isIncomplete = ['partial', 'error', 'no_results'].includes(status);
+    const notes = isIncomplete && Array.isArray(report?.limitations)
+      ? report.limitations.filter(Boolean)
+      : [];
+    if (!messages.length && !isIncomplete) return null;
+    return {id, title: displayTitle, status, messages, notes};
+  }).filter(Boolean);
 
-  return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 antialiased selection:bg-indigo-100 selection:text-indigo-900">
-      <Navbar
-        activeTab={activeTab}
-        setActiveTab={setActiveTab}
-        savedCount={savedIdeas.length}
-      />
+  if (!sections.length) {
+    return <div className="panel blank">
+      <CheckCircle2/>
+      <h2>No errors reported</h2>
+      <p>All analysis agents completed without errors for {record.idea?.startup_name || 'this venture'}.</p>
+    </div>;
+  }
 
-      <main>
-        <HeroSection onAnalyzeClick={scrollToSubmission} />
-
-        <FlashcardSection />
-
-        <section
-          id="submission-section"
-          className="border-t border-slate-200/70 bg-gradient-to-b from-white to-slate-100/70 py-16 sm:py-20"
-        >
-          <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-            <div className="mx-auto max-w-2xl text-center">
-              <span className="inline-block rounded-full bg-violet-50 px-3.5 py-1 text-xs font-semibold uppercase tracking-wider text-violet-600">
-                AI Startup Analyzer
-              </span>
-              <h2 className="mt-3 text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">
-                Validate & Structure Your Venture
-              </h2>
-              <p className="mt-3 text-base text-slate-600">
-                Enter your idea on the left and review structured extraction, market opportunity,
-                competitor insights, MVP recommendations, GTM strategy, SWOT & risk analysis,
-                conversational advisory, and live research on the right.
-              </p>
-            </div>
-
-            <div className="mt-12 grid items-start gap-8 lg:grid-cols-12">
-              <div className="lg:col-span-5">
-                <IdeaForm onSubmitIdea={handleAnalyzeIdea} isLoading={isLoading} />
-              </div>
-
-              <div className="space-y-6 lg:col-span-7">
-                <AnalysisResults
-                  result={analysisResult}
-                  isLoading={isLoading}
-                  isResearchLoading={false}
-                  error={error}
-                  researchError={researchError}
-                  successMessage={successMessage}
-                />
-
-                <MarketOpportunityResults
-                  opportunityData={analysisResult?.market_opportunity}
-                  opportunityError={analysisResult?.market_opportunity_error}
-                />
-
-                <CompetitorResults
-                  competitorData={analysisResult?.competitor_analysis}
-                  competitorError={analysisResult?.competitor_error}
-                />
-
-                <SwotRiskResults data={analysisResult?.swot_risk_analysis} />
-                <MVPRecommendationsResults
-                  mvpData={analysisResult?.mvp_recommendations}
-                  mvpError={analysisResult?.mvp_error}
-                  isLoading={isLoading}
-                />
-
-                <GTMStrategyResults
-                  gtmData={analysisResult?.gtm_strategy}
-                  gtmError={analysisResult?.gtm_error}
-                  isLoading={isLoading}
-                />
-
-                <AdvisorChat analysisResult={analysisResult} />
-              </div>
-            </div>
-
-            {savedIdeas.length > 1 && (
-              <div className="mt-12 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-                <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500">
-                  Recent Ideas Analyzed This Session ({savedIdeas.length})
-                </h3>
-                <div className="mt-4 flex flex-wrap gap-3">
-                  {savedIdeas.map((item) => (
-                    <button
-                      key={item.id}
-                      onClick={() => {
-                        setAnalysisResult(item);
-                        setError(null);
-                        setResearchError(item.research_error || null);
-                      }}
-                      className={`rounded-xl border px-4 py-2 text-left text-xs transition ${
-                        analysisResult?.startup_name === item.startup_name
-                          ? 'border-indigo-500 bg-indigo-50 font-semibold text-indigo-700'
-                          : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                      }`}
-                    >
-                      <span className="block font-bold">{item.startup_name}</span>
-                      <span className="text-[11px] text-slate-400">
-                        {item.industry} • {item.analyzedAt}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        </section>
-      </main>
-
-      <footer className="border-t border-slate-200 bg-white py-8 text-center text-xs text-slate-500">
-        <p className="font-semibold text-slate-700">
-          Team Draco - AI-Powered Startup Validation System
-        </p>
-        <p className="mt-1">
-          Milestone 3 - Multi-Agent Extraction, Opportunity, Competitors, MVP, GTM, SWOT, Advisor & Research
-        </p>
-      </footer>
+  return <div className="report">
+    <section className="partial-notice" role="status">
+      <strong>{record.idea?.startup_name || 'Current venture'} — {sections.length} section{sections.length === 1 ? '' : 's'} with errors or incomplete results</strong>
+      <p>Select a section below to open its full report.</p>
+    </section>
+    <div className="chapters">
+      {sections.map(({id, title, status, messages, notes}) => <section key={id} className="chapter">
+        <h2>{title}{status && status !== 'success' ? ` (${status})` : ''}</h2>
+        {messages.length > 0 && <ul>{messages.map((msg, i) => <li key={i}><span className="error">{msg}</span></li>)}</ul>}
+        {notes.length > 0 && <>
+          <small>Reasons / limitations</small>
+          <ul>{notes.map((note, i) => <li key={i}>{note}</li>)}</ul>
+        </>}
+        <a href={'#'+id}>Open {title} <ArrowRight size={14}/></a>
+      </section>)}
     </div>
-  );
+  </div>;
+}
+export default function App(){
+  const [page,setPage]=useState(resolvePage),[compact,setCompact]=useState(false),[mobile,setMobile]=useState(false);
+  const [theme,setTheme]=useState(document.documentElement.dataset.theme);
+  const [records,setRecords]=useState([]),[record,setRecord]=useState(null),[pending,setPending]=useState(false),[error,setError]=useState('');
+  const lock=useRef(false),heading=useRef(null);
+  const [,title,,description,errorKey]=pages.find(item=>item[0]===page);
+  useEffect(()=>{const update=()=>{setPage(resolvePage());setMobile(false)};window.addEventListener('hashchange',update);return ()=>window.removeEventListener('hashchange',update)},[]);
+  useEffect(()=>{heading.current?.focus({preventScroll:true});window.scrollTo(0,0)},[page]);
+  useEffect(()=>{const mq=matchMedia('(prefers-color-scheme: dark)');const sync=()=>{try{if(localStorage.getItem('draco-theme'))return}catch{}const next=mq.matches?'dark':'light';document.documentElement.dataset.theme=next;setTheme(next)};mq.addEventListener('change',sync);return ()=>mq.removeEventListener('change',sync)},[]);
+  function toggleTheme(){const next=theme==='dark'?'light':'dark';document.documentElement.dataset.theme=next;setTheme(next);try{localStorage.setItem('draco-theme',next)}catch{}}
+  function go(id){location.hash=id;setMobile(false)}
+  async function submit(payload){
+    if(lock.current)return;
+    lock.current=true;setPending(true);setError('');
+    try{const data=await extractStartupIdea(payload);const item={...data,idea:data.idea || data,created:new Date()};setRecords(prev=>[item,...prev]);setRecord(item);go('dashboard')}
+    catch(e){setError(e.message);go('validate')}
+    finally{lock.current=false;setPending(false)}
+  }
+  const nav=(items)=>items.map(([id,text,Icon])=><a href={'#'+id} key={id} title={text} onClick={()=>setMobile(false)} aria-current={page===id?'page':undefined}><Icon size={18}/><span>{text}</span></a>);
+  const history=records.length?<div className="history">{records.map((item,i)=><button key={i} onClick={()=>{setRecord(item);go('dashboard')}}><FileText/><span><strong>{item.idea.startup_name}</strong><small>{item.idea.industry}</small></span><time>{item.created.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</time><ChevronRight size={16}/></button>)}</div>:<div className="empty"><FolderOpen/><div><strong>No validations yet</strong><p>Your completed analyses will appear here for this session.</p></div></div>;
+  return <div className={'shell '+(compact?'compact ':'')+(mobile?'mobile-open':'')} onKeyDown={e=>{if(e.key==='Escape')setMobile(false)}}>
+    <a className="skip" href="#content" onClick={e=>{e.preventDefault();heading.current?.focus()}}>Skip to content</a>
+    <aside><div className="brand"><img src={import.meta.env.BASE_URL+'draco.svg'} alt=""/><b>Draco AI</b><button className="collapse" title="Hide sidebar" aria-label="Hide sidebar" onClick={()=>setCompact(true)}><PanelLeftClose size={18}/></button></div><nav aria-label="Main navigation"><small>Workspace</small>{nav(workspace)}<small>Analysis suite</small>{nav(agents)}</nav></aside>
+    <div className="body"><header className="top">{compact && <><b className="compact-brand"><img src={import.meta.env.BASE_URL+'draco.svg'} alt=""/>Draco AI</b><button className="sidebar-reopen" title="Show sidebar" aria-label="Show sidebar" onClick={()=>setCompact(false)}><PanelLeftOpen size={18}/></button></>}<button className="mobile-menu" aria-label="Toggle navigation" aria-expanded={mobile} onClick={()=>setMobile(!mobile)}><Menu size={20}/></button><b className="mobile-brand"><img src={import.meta.env.BASE_URL+'draco.svg'} alt=""/>Draco AI</b><span className="desktop-crumb">Workspace</span><ChevronRight size={14}/><strong>{title}</strong><button className="theme" title={'Switch to '+(theme==='dark'?'light':'dark')+' theme'} aria-label={'Switch to '+(theme==='dark'?'light':'dark')+' theme'} onClick={toggleTheme}>{theme==='dark'?<Sun/>:<Moon/>}</button></header>
+    <main id="content"><div className="page-head"><div><small className="eyebrow">{page==='dashboard'?'Intelligence workspace':agents.some(a=>a[0]===page)?'Analysis suite':'Workspace'}</small><h1 tabIndex="-1" ref={heading}>{page==='dashboard'?'Workspace overview':title}</h1></div>{page==='dashboard' && <span className="session"><i/>Current session</span>}</div>
+    {pending && <div role="status" className="processing"><strong>Analyzing your venture</strong><p>Research and synthesis are in progress. You can explore the workspace while you wait.</p><div/></div>}
+    {page==='dashboard' && <><section className="hero"><div><small>{record?'CURRENT VENTURE':'AI-POWERED STARTUP IDEA VALIDATOR'}</small><h2>{record?record.idea.startup_name:'Venture intelligence'}</h2><p>{record?record.idea.solution:'Transforming ideas into informed startup decisions.'}</p><button className="hero-btn" onClick={()=>go(record?'idea':'validate')}>{record?'Open venture profile':'Validate your idea'}<ArrowRight size={17}/></button></div><Atlas/></section>
+    {record && <div className="kpis">{[['Industry',record.idea.industry],['Target audience',record.idea.target_audience],['Identified risks',record.swot_risk_analysis?.risks?.length]].filter(([,v])=>v!=null).map(([k,v])=><div key={k}><small>{k}</small><strong>{v}</strong></div>)}</div>}
+    <div className="section-head"><h2>Analysis suite</h2></div><div className="suite">{groups.map(([name,sub,ids,Icon,color])=><section key={name}><div className={'icon '+color}><Icon/></div><h3>{name}</h3><p>{sub}</p>{ids.map(i=><a key={i} href={'#'+agents[i][0]}>{agents[i][1]}<ArrowUpRight size={15}/></a>)}</section>)}</div>
+    <div className="section-head"><h2>Recent validations</h2><a href="#history">View history <ArrowRight size={14}/></a></div>{history}</>}
+    <div hidden={page!=='validate'}><p className="intro">Describe your idea to generate a research-backed venture analysis.</p>{error && <p className="error" role="alert">{error}</p>}<IdeaForm isLoading={pending} onSubmitIdea={submit}/></div>
+    {page==='history' && history}
+    {description && <><p className="intro">{description}</p>{!record?<div className="panel blank"><Compass/><h2>Start with a venture brief</h2><p>Validate an idea to open its {title.toLowerCase()}.</p><button className="primary" onClick={()=>go('validate')}>Validate your idea <ArrowRight size={16}/></button></div>:page==='errors'?<ErrorsPage record={record}/>:page!=='advisor' && <Report key={page} kind={page} data={reportData(page,record)} error={reportError(page,errorKey,record)}/>}</>}
+    {record && <div hidden={page!=='advisor'}><AdvisorChat key={record.created.getTime()} analysisResult={{...record,...record.idea,idea:undefined,created:undefined}}/></div>}
+    </main><footer>Developed by Team Draco</footer></div></div>
 }
