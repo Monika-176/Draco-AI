@@ -7,6 +7,7 @@ import os
 import re
 import time
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 
 from dotenv import load_dotenv
 from google import genai
@@ -14,7 +15,31 @@ from google.genai import types
 from google.genai.errors import APIError
 from pydantic import ValidationError
 
-load_dotenv()
+_BACKEND_ENV = Path(__file__).resolve().parents[2] / ".env"
+load_dotenv(dotenv_path=_BACKEND_ENV if _BACKEND_ENV.exists() else None, override=False)
+
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_FALLBACK_MODEL = "gemini-3.6-flash"
+
+
+def _is_transient_error(exc: Exception) -> bool:
+    status = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+    if status in (429, 500, 502, 503, 504):
+        return True
+    msg = str(exc).lower()
+    return any(
+        token in msg
+        for token in (
+            "503",
+            "unavailable",
+            "high demand",
+            "overloaded",
+            "resource_exhausted",
+            "rate limit",
+            "temporarily",
+            "deadline exceeded",
+        )
+    )
 
 from app.schemas.idea_schema import IdeaExtractResponse
 from app.schemas.market_opportunity_schema import (
@@ -38,18 +63,18 @@ class GeminiMarketAnalyzer:
     ]
 
     def __init__(self):
+        self._refresh_config()
 
+    def _refresh_config(self):
+        load_dotenv(dotenv_path=_BACKEND_ENV if _BACKEND_ENV.exists() else None, override=False)
         self.api_key = os.getenv("GEMINI_API_KEY", "").strip()
-
-        self.model_name = os.getenv(
-            "GEMINI_MODEL",
-            "gemini-2.5-flash"
-        ).strip()
+        self.model_name = os.getenv("GEMINI_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
+        self.fallback_model_name = os.getenv("GEMINI_FALLBACK_MODEL", DEFAULT_FALLBACK_MODEL).strip() or DEFAULT_FALLBACK_MODEL
 
     def _get_client(self):
-
-        if not self.api_key:
-            raise ValueError("GEMINI_API_KEY is missing.")
+        self._refresh_config()
+        if not self.api_key or self.api_key == "your_gemini_api_key_here":
+            raise ValueError("GEMINI_API_KEY is missing or not configured.")
 
         return genai.Client(api_key=self.api_key)
 
@@ -479,39 +504,44 @@ STRICT RULES:
 
     def _generate_with_retry(self, client, prompt):
         """
-        Retry temporary Gemini 503/high-demand errors.
-        Maximum: 3 attempts.
+        Retry temporary Gemini errors (429/5xx/high demand).
+        Maximum: 4 attempts.
         """
+        max_retries = 2
+        backoff_seconds = [1.5, 3.0]
+        last_exc = None
+        models = [self.model_name]
+        if self.fallback_model_name and self.fallback_model_name != self.model_name:
+            models.append(self.fallback_model_name)
 
-        for attempt in range(3):
+        for model_idx, model in enumerate(models):
+            for attempt in range(max_retries + 1):
 
-            try:
+                try:
 
-                return client.models.generate_content(
-                    model=self.model_name,
-                    contents=prompt,
-                    config=types.GenerateContentConfig(
-                        response_mime_type="application/json",
-                        response_schema=MarketOpportunityResponse,
-                        temperature=0.2,
-                    ),
-                )
+                    return client.models.generate_content(
+                        model=model,
+                        contents=prompt,
+                        config=types.GenerateContentConfig(
+                            response_mime_type="application/json",
+                            response_schema=MarketOpportunityResponse,
+                            temperature=0.2,
+                        ),
+                    )
 
-            except APIError as exc:
+                except Exception as exc:
 
-                error_message = str(exc).upper()
-
-                temporary_error = (
-                    "503" in error_message
-                    or "UNAVAILABLE" in error_message
-                    or "HIGH DEMAND" in error_message
-                )
-
-                if not temporary_error or attempt == 2:
+                    if not _is_transient_error(exc):
+                        raise
+                    last_exc = exc
+                    if attempt < max_retries:
+                        time.sleep(backoff_seconds[attempt])
+                        continue
+                    if model_idx + 1 < len(models):
+                        break
                     raise
 
-                # Wait 2 seconds, then 4 seconds before retrying.
-                time.sleep(2 ** (attempt + 1))
+        raise RuntimeError(f"Gemini market analysis failed after retries: {last_exc}")
 
     def analyze_market_opportunity(
         self,
