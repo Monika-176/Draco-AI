@@ -103,9 +103,9 @@ def extract_startup_idea(payload: IdeaExtractRequest):
             "note": research_output["note"],
         }
 
-    except Exception as exc:
+    except Exception:
 
-        research_error = str(exc)
+        research_error = "Market research could not be completed. Check server configuration, API keys, and logs."
 
 
     # =============================================
@@ -137,9 +137,9 @@ def extract_startup_idea(payload: IdeaExtractRequest):
                 "the available search evidence."
             )
 
-    except Exception as exc:
+    except Exception:
 
-        competitor_error = str(exc)
+        competitor_error = "Competitor analysis could not be completed. Check server configuration, API keys, and logs."
 
 
     # =============================================
@@ -168,9 +168,9 @@ def extract_startup_idea(payload: IdeaExtractRequest):
                 else "MVP feature recommendations could not be generated."
             )
 
-    except Exception as exc:
+    except Exception:
 
-        mvp_error = str(exc)
+        mvp_error = "MVP feature recommendations could not be completed. Check server configuration, API keys, and logs."
 
 
     # =============================================
@@ -193,14 +193,20 @@ def extract_startup_idea(payload: IdeaExtractRequest):
         gtm_error = gtm_output.get("gtm_analysis_error")
 
         if not gtm_error and gtm_output.get("errors"):
+            details = "; ".join(
+                f"{err.get('category', 'error')}: {err.get('message')}"
+                for err in gtm_output["errors"]
+                if isinstance(err, dict) and err.get("message")
+            )
             gtm_error = (
-                "GTM strategy generation is incomplete; "
-                "review its errors and limitations."
+                f"GTM strategy generation is incomplete ({details})."
+                if details
+                else "GTM strategy generation is incomplete; review its errors and limitations."
             )
 
-    except Exception as exc:
+    except Exception:
 
-        gtm_error = str(exc)
+        gtm_error = "GTM strategy generation could not be completed. Check server configuration, API keys, and logs."
 
 
     # =============================================

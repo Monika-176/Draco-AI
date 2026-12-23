@@ -38,10 +38,14 @@ def create_tavily_client():
 
 def search_web(query, client):
     _refresh_env()
+    try:
+        max_results = max(1, int(os.getenv("MAX_RESULTS_PER_QUERY", "5").strip() or "5"))
+    except ValueError:
+        max_results = 5
     response = client.search(
         query=query,
         search_depth=os.getenv("SEARCH_DEPTH", "advanced"),
-        max_results=int(os.getenv("MAX_RESULTS_PER_QUERY", "5")),
+        max_results=max_results,
         include_answer=False
     )
 

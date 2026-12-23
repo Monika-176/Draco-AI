@@ -55,9 +55,11 @@ def test_route_keeps_only_retrieved_evidence(name, solution):
         response = TestClient(app).post("/api/ideas/extract", json={"title": name, "description": solution})
     assert response.status_code == 200
     body = response.json()["swot_risk_analysis"]
-    assert body["status"] == "partial"
+    assert body["status"] == "success"
     assert body["findings"] == [finding().model_dump()]
-    assert body["swot"]["opportunities"] == [finding().insight]
+    assert finding().insight in body["swot"]["opportunities"]
+    assert all(body["swot"][q] for q in ("strengths", "weaknesses", "opportunities", "threats"))
+    assert "invented.example" not in response.text
     assert "regulatory requirements" in " ".join(body["limitations"])
     assert generate.call_args.args[1] == {URL: [QUOTE]}
 
@@ -69,6 +71,7 @@ def test_provider_failure_preserves_partial_result(failure):
     assert result.status == "partial"
     assert {err.stage for err in result.errors} == {"synthesis"}
     assert result.risks and not result.findings
+    assert all(result.swot.model_dump().values())
 
 
 def test_invalid_model_response_and_input():
@@ -114,7 +117,9 @@ def test_trend_passage_survives_empty_search_hits_and_b2b_label():
         result = agent.analyze_swot_risks(idea("Grid", "Schedule pickups"), market, {})
     assert result.findings == [item]
     assert "market trends" not in " ".join(result.limitations)
-    assert "No supported findings in strengths, weaknesses, threats." in result.limitations
+    assert all(result.swot.model_dump().values())
+    assert "Baseline strategic context added for strengths, weaknesses, threats" in " ".join(result.limitations)
+    assert result.status == "success"
 
 
 def test_outage_keeps_cited_competitor_evidence():
@@ -140,3 +145,28 @@ def test_outage_keeps_short_valid_competitor_quote():
     assert result.status == "partial"
     assert any(f.quote == short_quote for f in result.findings)
     assert result.errors[0].stage == "synthesis"
+
+
+def test_action_numbers_allowed_and_paraphrased_quotes_supported():
+    action_item = finding(
+        insight="Piloting scheduled pickups can test buyer willingness to convert.",
+        action="Interview 5 pilot customers over a 2-week trial.",
+        quote="Pilot customers wanted scheduled pickups before choosing to subscribe.",
+    )
+    bad_url_item = finding(
+        insight="An unverified external report suggests expansion.",
+        source_url="https://bad-source.example/fake",
+    )
+    bad_stat_item = finding(
+        insight="Revenue will grow by 75% after launch.",
+        action="Track monthly revenue.",
+    )
+    with patch.object(agent, "_generate", return_value=ResearchSynthesis(
+        findings=[action_item, bad_url_item, bad_stat_item]
+    )):
+        result = agent.analyze_swot_risks(idea("Grid", "Schedule pickups"), research(), {})
+    assert result.status == "success"
+    assert len(result.findings) == 1
+    assert result.findings[0].action == action_item.action
+    assert "bad-source.example" not in result.model_dump_json()
+    assert not any("75%" in f.insight for f in result.findings)

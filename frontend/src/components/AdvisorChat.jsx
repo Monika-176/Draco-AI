@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { askStartupAdvisor } from '../services/api';
 
 const DEFAULT_PROMPTS = [
@@ -14,19 +14,14 @@ export default function AdvisorChat({ analysisResult }) {
   const [error, setError] = useState(null);
   const [followups, setFollowups] = useState(DEFAULT_PROMPTS);
 
-  useEffect(() => {
-    setMessages([]);
-    setError(null);
-    setFollowups(DEFAULT_PROMPTS);
-  }, [analysisResult?.startup_name]);
-
   if (!analysisResult) return null;
 
   const sendQuestion = async (questionText) => {
     const trimmed = (questionText || '').trim();
     if (!trimmed || isSending) return;
 
-    const nextHistory = [...messages, { role: 'user', content: trimmed }];
+    const prevMessages = messages;
+    const nextHistory = [...prevMessages, { role: 'user', content: trimmed }];
     setMessages(nextHistory);
     setInput('');
     setError(null);
@@ -36,10 +31,12 @@ export default function AdvisorChat({ analysisResult }) {
       const res = await askStartupAdvisor({
         message: trimmed,
         context: analysisResult,
-        history: messages,
+        history: prevMessages,
       });
 
       if (res?.status === 'error') {
+        setMessages(prevMessages);
+        setInput(trimmed);
         setError(res.reply || 'Advisor encountered an error.');
       } else {
         setMessages([
@@ -51,6 +48,8 @@ export default function AdvisorChat({ analysisResult }) {
         }
       }
     } catch (err) {
+      setMessages(prevMessages);
+      setInput(trimmed);
       setError(err.message || 'Failed to reach advisor service.');
     } finally {
       setIsSending(false);

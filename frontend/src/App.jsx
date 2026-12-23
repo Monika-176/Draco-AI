@@ -100,8 +100,8 @@ export default function App(){
   const [,title,,description,errorKey]=pages.find(item=>item[0]===page);
   useEffect(()=>{const update=()=>{setPage(resolvePage());setMobile(false)};window.addEventListener('hashchange',update);return ()=>window.removeEventListener('hashchange',update)},[]);
   useEffect(()=>{heading.current?.focus({preventScroll:true});window.scrollTo(0,0)},[page]);
-  useEffect(()=>{const mq=matchMedia('(prefers-color-scheme: dark)');const sync=()=>{try{if(localStorage.getItem('draco-theme'))return}catch{}const next=mq.matches?'dark':'light';document.documentElement.dataset.theme=next;setTheme(next)};mq.addEventListener('change',sync);return ()=>mq.removeEventListener('change',sync)},[]);
-  function toggleTheme(){const next=theme==='dark'?'light':'dark';document.documentElement.dataset.theme=next;setTheme(next);try{localStorage.setItem('draco-theme',next)}catch{}}
+  useEffect(()=>{const mq=matchMedia('(prefers-color-scheme: dark)');const sync=()=>{try{if(localStorage.getItem('draco-theme'))return}catch{/* ignore unavailable storage */}const next=mq.matches?'dark':'light';document.documentElement.dataset.theme=next;setTheme(next)};mq.addEventListener('change',sync);return ()=>mq.removeEventListener('change',sync)},[]);
+  function toggleTheme(){const next=theme==='dark'?'light':'dark';document.documentElement.dataset.theme=next;setTheme(next);try{localStorage.setItem('draco-theme',next)}catch{/* ignore unavailable storage */}}
   function go(id){location.hash=id;setMobile(false)}
   async function submit(payload){
     if(lock.current)return;
@@ -125,6 +125,6 @@ export default function App(){
     <div hidden={page!=='validate'}><p className="intro">Describe your idea to generate a research-backed venture analysis.</p>{error && <p className="error" role="alert">{error}</p>}<IdeaForm isLoading={pending} onSubmitIdea={submit}/></div>
     {page==='history' && history}
     {description && <><p className="intro">{description}</p>{!record?<div className="panel blank"><Compass/><h2>Start with a venture brief</h2><p>Validate an idea to open its {title.toLowerCase()}.</p><button className="primary" onClick={()=>go('validate')}>Validate your idea <ArrowRight size={16}/></button></div>:page==='errors'?<ErrorsPage record={record}/>:page!=='advisor' && <Report key={page} kind={page} data={reportData(page,record)} error={reportError(page,errorKey,record)}/>}</>}
-    {record && <div hidden={page!=='advisor'}><AdvisorChat key={record.created.getTime()} analysisResult={{...record,...record.idea,idea:undefined,created:undefined}}/></div>}
+    {record && <div hidden={page!=='advisor'}><AdvisorChat key={record.created.getTime()+'-'+(record.idea?.startup_name||'')} analysisResult={{...record,...record.idea,idea:undefined,created:undefined}}/></div>}
     </main><footer>Developed by Team Draco</footer></div></div>
 }

@@ -36,7 +36,7 @@ export const extractStartupIdea = async (ideaPayload) => {
     return response.data;
   } catch (error) {
     if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT') {
-      throw new Error('Analysis timed out while waiting for the research agents. Please try again.');
+      throw new Error('Analysis timed out while waiting for the research agents. Please try again.', { cause: error });
     }
     throw formatApiError(error);
   }

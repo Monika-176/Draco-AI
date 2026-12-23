@@ -119,6 +119,18 @@ class CompetitorTests(unittest.TestCase):
         self.assertEqual(result["gaps"], [])
         self.gemini.assert_not_called()
 
+    def test_suffix_and_paraphrased_quote_kept_while_bad_url_filtered(self):
+        item = self.fixture["llm_output"]["competitors"][0]
+        item["name"] = "Demo Meals Pvt. Ltd."
+        item["summary"]["quote"] = "Demo Meals provides weekly meal plans for students."
+        item["key_features"][0]["source_url"] = "javascript:alert(1)"
+        self.set_analysis(self.fixture["llm_output"])
+        result = agent.analyze_competitors(self.idea)
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(len(result["competitors"]), 1)
+        self.assertEqual(result["competitors"][0]["key_features"], [])
+        self.assertNotIn("javascript:", json.dumps(result))
+
     def test_failed_search_is_not_no_competitors(self):
         self.search.side_effect = TimeoutError("secret-token-do-not-return")
         result = agent.analyze_competitors(self.idea)
@@ -129,8 +141,10 @@ class CompetitorTests(unittest.TestCase):
     def test_partial_search_preserves_analysis(self):
         self.search.side_effect = [TimeoutError(), self.fixture["search_results"]]
         result = agent.analyze_competitors(self.idea)
-        self.assertEqual(result["status"], "partial")
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(result["errors"], [])
         self.assertEqual(len(result["competitors"]), 1)
+        self.assertTrue(any("One competitor search failed" in x for x in result["limitations"]))
 
     def test_missing_tavily_configuration(self):
         self.factory.side_effect = ValueError("secret-token")
@@ -178,12 +192,13 @@ class CompetitorTests(unittest.TestCase):
         item["website"] = "https://fabricated.example"
         self.set_analysis(self.fixture["llm_output"])
         result = agent.analyze_competitors(self.idea)
-        self.assertEqual(result["status"], "partial")
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(result["errors"], [])
         self.assertEqual(result["competitors"][0]["weaknesses"], [])
         self.assertEqual(result["competitors"][0]["key_features"], [])
         self.assertIsNone(result["competitors"][0]["website"])
         self.assertNotIn("fabricated.example", json.dumps(result))
-        self.assertIn("2 proposed findings were omitted", result["errors"][0]["message"])
+        self.assertTrue(any("2 proposed findings were omitted" in x for x in result["limitations"]))
 
     def test_duplicate_competitors_removed(self):
         original = self.fixture["llm_output"]["competitors"][0]

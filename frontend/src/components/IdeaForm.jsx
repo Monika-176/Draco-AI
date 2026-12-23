@@ -1,6 +1,45 @@
 import React, { useState } from 'react';
 import { Send } from 'lucide-react';
 
+const SAMPLE_PITCHES = [
+  {
+    id: 'farmconnect',
+    title: 'FarmConnect',
+    description:
+      'An AI-powered platform connecting local farmers directly with urban consumers and restaurants, eliminating middlemen while predicting crop demand and charging a small commission per order.',
+    target_audience: 'Small-scale farmers and urban consumers',
+    industry: 'Agriculture',
+    geographic_scope: 'India',
+  },
+  {
+    id: 'medloop',
+    title: 'MedLoop',
+    description:
+      'An AI-assisted medication adherence and smart refill platform that links chronic-care patients with independent pharmacies, automating refill reminders, flagging drug interactions, and offering doorstep delivery via a monthly subscription.',
+    target_audience: 'Chronic-care patients and independent pharmacies',
+    industry: 'HealthTech',
+    geographic_scope: 'Global',
+  },
+  {
+    id: 'skillbridge',
+    title: 'SkillBridge',
+    description:
+      'An AI mock-interview and project-based upskilling marketplace that evaluates final-year engineering students on real startup tasks, builds verified skill portfolios, and connects top candidates directly with hiring startups for a placement fee.',
+    target_audience: 'Final-year engineering students and early-stage startups',
+    industry: 'EdTech',
+    geographic_scope: 'India',
+  },
+  {
+    id: 'carbonledger',
+    title: 'CarbonLedger',
+    description:
+      'An automated carbon-footprint tracking and ESG reporting SaaS tool for small and mid-sized manufacturers that ingests utility bills and supplier invoices to compute Scope 1-3 emissions and generate audit-ready compliance reports.',
+    target_audience: 'Small and mid-sized manufacturing companies',
+    industry: 'CleanTech / SaaS',
+    geographic_scope: 'Global',
+  },
+];
+
 export default function IdeaForm({ onSubmitIdea, isLoading }) {
   const [formData, setFormData] = useState({
     title: '',
@@ -10,6 +49,7 @@ export default function IdeaForm({ onSubmitIdea, isLoading }) {
     geographic_scope: 'Global',
   });
 
+  const [selectedSample, setSelectedSample] = useState('');
   const [errors, setErrors] = useState({});
 
   const validate = () => {
@@ -33,6 +73,9 @@ export default function IdeaForm({ onSubmitIdea, isLoading }) {
   const handleChange = (e) => {
     const { name, value } = e.target;
     setFormData((prev) => ({ ...prev, [name]: value }));
+    if (selectedSample) {
+      setSelectedSample('');
+    }
     if (errors[name]) {
       setErrors((prev) => ({ ...prev, [name]: null }));
     }
@@ -56,14 +99,20 @@ export default function IdeaForm({ onSubmitIdea, isLoading }) {
     onSubmitIdea(payload);
   };
 
-  const fillSampleData = () => {
+  const handleSampleSelect = (e) => {
+    const id = e.target.value;
+    setSelectedSample(id);
+    if (!id) return;
+
+    const pitch = SAMPLE_PITCHES.find((item) => item.id === id);
+    if (!pitch) return;
+
     setFormData({
-      title: 'FarmConnect',
-      description:
-        'An AI-powered platform connecting local farmers directly with urban consumers and restaurants, eliminating middlemen while predicting crop demand and charging a small commission per order.',
-      target_audience: 'Small-scale farmers and urban consumers',
-      industry: 'Agriculture',
-      geographic_scope: 'India',
+      title: pitch.title,
+      description: pitch.description,
+      target_audience: pitch.target_audience,
+      industry: pitch.industry,
+      geographic_scope: pitch.geographic_scope,
     });
     setErrors({});
   };
@@ -76,7 +125,23 @@ export default function IdeaForm({ onSubmitIdea, isLoading }) {
     ['geographic_scope','Geographic scope','e.g. Global',150]
   ];
   return <form className="panel idea-form" onSubmit={handleSubmit} noValidate>
-    <header><h2>Venture brief</h2><button type="button" disabled={isLoading} onClick={fillSampleData}>Use sample pitch</button></header>
+    <header>
+      <h2>Venture brief</h2>
+      <select
+        className="sample-select"
+        aria-label="Load a sample pitch"
+        disabled={isLoading}
+        value={selectedSample}
+        onChange={handleSampleSelect}
+      >
+        <option value="">Load a sample pitch…</option>
+        {SAMPLE_PITCHES.map((pitch) => (
+          <option key={pitch.id} value={pitch.id}>
+            {pitch.title} ({pitch.industry} · {pitch.geographic_scope})
+          </option>
+        ))}
+      </select>
+    </header>
     <details className="guide"><summary>What makes a useful pitch?</summary><dl>{Object.entries({"Problem":"What problem are you solving?","Solution":"How does your product solve it?","Audience":"Who will use or buy it?","Market":"What demand have you observed?","Innovation":"How does your approach differ?","Business model":"How will the venture earn revenue?"}).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl></details><div className="fields">{fields.map(([name,label,placeholder,max],i)=>{
       const Tag=name==='description'?'textarea':'input';
       return <label key={name} className={i<2?'wide':''}>{label} <small>{i<2?'Required':'Optional'}</small>

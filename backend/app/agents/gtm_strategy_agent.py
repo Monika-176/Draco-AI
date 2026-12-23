@@ -226,13 +226,15 @@ Expected JSON structure:
         """
         Search the web using Tavily.
         """
+        try:
+            max_results = max(1, int(os.getenv("MAX_RESULTS_PER_QUERY", "5").strip() or "5"))
+        except ValueError:
+            max_results = 5
 
         response = client.search(
             query=query,
             search_depth=os.getenv("SEARCH_DEPTH", "advanced"),
-            max_results=int(
-                os.getenv("MAX_RESULTS_PER_QUERY", "5")
-            ),
+            max_results=max_results,
             include_answer=False
         )
 
@@ -297,6 +299,7 @@ Expected JSON structure:
             client = self._get_tavily_client()
 
         except Exception as error:
+            err_msg = str(error)
             return {
                 "geographic_scope": scope,
                 "query_generation_method": query_generation_method,
@@ -304,9 +307,10 @@ Expected JSON structure:
                 "research": {},
                 "sources": [],
                 "gtm_strategy": None,
+                "gtm_analysis_error": err_msg,
                 "errors": errors + [{
                     "category": "tavily_client",
-                    "message": str(error)
+                    "message": err_msg
                 }]
             }
 

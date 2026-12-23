@@ -128,10 +128,15 @@ STARTUP SUBMISSION:
                     )
                 except APIError as exc:
                     status = getattr(exc, "code", None) or 502
-                    if status in (400, 401, 403):
+                    if status in (401, 403):
                         raise LLMServiceError(
                             message="Authentication failed with Gemini API. Verify GEMINI_API_KEY.",
                             status_code=401,
+                        ) from exc
+                    if status == 400:
+                        raise LLMServiceError(
+                            message=f"Gemini API rejected the request: {exc.message}",
+                            status_code=400,
                         ) from exc
                     if _is_transient_error(exc):
                         last_exc = exc

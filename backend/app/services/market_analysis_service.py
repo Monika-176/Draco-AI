@@ -373,6 +373,7 @@ STRICT RULES:
                 estimate.geography = None
                 estimate.source_title = None
                 estimate.source_url = None
+                estimate.source_excerpt = None
 
                 estimate.notes = (
                     "Estimate rejected: no matching Tavily source."
@@ -405,6 +406,7 @@ STRICT RULES:
                 estimate.geography = None
                 estimate.source_title = None
                 estimate.source_url = None
+                estimate.source_excerpt = None
 
                 estimate.notes = (
                     "Estimate rejected: source is from an "
@@ -426,6 +428,7 @@ STRICT RULES:
                 estimate.geography = None
                 estimate.source_title = None
                 estimate.source_url = None
+                estimate.source_excerpt = None
 
                 estimate.notes = (
                     "Estimate rejected: source explains market "

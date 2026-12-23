@@ -244,6 +244,11 @@ IMPORTANT RULES:
             if url in valid_urls
         ]
 
+        response.pricing_strategy.source_urls = [
+            url for url in response.pricing_strategy.source_urls
+            if url in valid_urls
+        ]
+
         for channel in response.marketing_channels:
             channel.source_urls = [
                 url for url in channel.source_urls
